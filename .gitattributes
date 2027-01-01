@@ -1,0 +1,4 @@
+# The same everywhere: with CRLF on one side only, git warns about every file that is touched.
+* text=auto eol=lf
+*.png binary
+*.ico binary

@@ -1,0 +1,9 @@
+kprof_module(base
+    SOURCES
+        clock.cpp
+        data_folder.cpp
+        error.cpp
+        identity.cpp
+        json.cpp
+        text.cpp
+        zip.cpp)

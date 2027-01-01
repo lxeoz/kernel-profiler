@@ -1,0 +1,6 @@
+build/
+.claude/
+.vs/
+*.etl
+*.kprun
+*.kpexp

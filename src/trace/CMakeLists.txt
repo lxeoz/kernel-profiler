@@ -1,0 +1,38 @@
+kprof_module(trace
+    SOURCES
+        audio_events.cpp
+        clean_text.cpp
+        counter_reader.cpp
+        counter_timeline.cpp
+        directory.cpp
+        environment_event.cpp
+        etl_buffers.cpp
+        etl_copy.cpp
+        etl_piece.cpp
+        etl_reader.cpp
+        event_relay.cpp
+        file_calls.cpp
+        file_names.cpp
+        gpu_readings.cpp
+        graphics_state.cpp
+        image_map.cpp
+        interrupt_timeline.cpp
+        io_tracker.cpp
+        kernel_events.cpp
+        managed_code.cpp
+        network_events.cpp
+        packed_names_event.cpp
+        pc_entries.cpp
+        piece_event.cpp
+        piece_filter.cpp
+        pipeline_events.cpp
+        private_text.cpp
+        raw_events.cpp
+        schedule_builder.cpp
+        stack_matcher.cpp
+        stack_table.cpp
+        system_events.cpp
+        trace_loader.cpp
+        user_events.cpp
+    DEPENDS kprof_base kprof_model kprof_graphics
+    SYSTEM advapi32)

@@ -169,7 +169,7 @@ private:
             if (const std::vector<uint32_t> parts = partsOf(i); !parts.empty())
             {
                 ImGui::Indent(px(16));
-                wrapped(palette().muted, "What it puts together, each with all the time it took: also what was too little to make a frame late, which does not count above.", kSmallSize);
+                wrapped(palette().muted, "What it puts together, each with its part of the time lost: also what was too little to make a frame late, which does not count above.", kSmallSize);
                 drawParts(context, blame, sequence, parts, costs[i].key);
                 ImGui::Unindent(px(16));
                 ImGui::Dummy({ 0, px(4) });
@@ -275,7 +275,7 @@ private:
         const bool clicked = actionArea("cause", { width, height });
         ImGui::PopStyleVar();
         const bool over = ImGui::IsItemHovered();
-        tooltip(cause.title + (cause.culprit.empty() ? "" : "\n" + cause.culprit) + (cause.evidence.empty() ? "" : "\n" + cause.evidence)
+        tooltip(cause.title + (cause.culprit.empty() ? "" : "\n" + cause.culprit) + "\n" + cause.meaning + (cause.evidence.empty() ? "" : "\n" + cause.evidence)
             + (cause.doubt.empty() ? "" : std::format("\n{}: {}", cause.doubt, cause.doubtHelp)) + (selected ? "\nClick to list all the slow frames again." : "\nClick to list only its slow frames."));
         ImGui::PopID();
 
@@ -326,6 +326,8 @@ private:
 
     static bool matches(const CauseId& wanted, const SlowFrame& slow, const FrameRow& row, bool leads)
     {
+        // A frame with several causes has no main one either, but most of it is explained.
+        if (wanted == CauseId{}) return leads ? slow.category == CauseCategory::Unknown && isMostlyUnexplained(slow) : slow.unexplained.excess > 0;
         if (leads) return row.cause == wanted;
         return std::ranges::any_of(slow.causes, [&](const FrameCause& c) { return !c.induced && idOf(c) == wanted; });
     }
@@ -362,19 +364,7 @@ private:
         });
     }
 
-    static void selectFrame(ViewContext& context, const SlowFrame& slow)
-    {
-        context.select([frame = slow.window.frame, range = TimeRange{ slow.window.t0, slow.window.t1 },
-                           process = context.trace().graphics.frames[slow.window.frame].process](Selection& s) {
-            s.frame = frame;
-            s.range = range;
-            s.process = process;
-            // These may come from the evidence of the previously selected frame.
-            s.thread.reset();
-            s.cpu.reset();
-            s.function.reset();
-        });
-    }
+    static void selectFrame(ViewContext& context, const SlowFrame& slow) { selectWholeFrame(context, slow.window); }
 
     void drawFrames(ViewContext& context, const SequenceBlame& blame, const SequenceReport& sequence, bool complete)
     {
@@ -405,18 +395,23 @@ private:
 
         const float width = ImGui::GetContentRegionAvail().x;
         // The cause is the most important column, so in a narrow view the duration of the frame goes to the tooltip.
-        const bool roomy = width >= px(560), tight = width < px(400);
+        const bool roomy = width >= px(600), tight = width < px(480);
         // Space for a few rows at least; with less, the whole panel scrolls. Above an explanation it takes what there is.
         const ImVec2 size{ 0, std::max(px(complete ? 210.0f : 80.0f), ImGui::GetContentRegionAvail().y) };
-        constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_SizingFixedFit;
+        constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_NoBordersInBody | ImGuiTableFlags_SizingFixedFit;
         if (!ImGui::BeginTable(roomy ? "wide" : "narrow", roomy ? 5 : 4, kFlags, size)) return;
         ImGui::TableSetupScrollFreeze(0, 1);
         setupColumn("At", 60, kNumeric);
         setupColumn("Took", 62, kNumeric | (tight ? ImGuiTableColumnFlags_Disabled : 0));
         setupColumn("Late by", 68, kNumeric | ImGuiTableColumnFlags_DefaultSort);
-        setupColumn("Main cause", roomy ? 166.0f : 0);
-        if (roomy) setupColumn("Culprit", 0);
-        tableHeaders();
+        setupColumn("Main cause", roomy ? 190.0f : 0);
+        if (roomy) setupColumn("Who or what", 0);
+        tableHeaders({
+            { At, "When the frame began, from the start of the capture." },
+            { Took, "From the end of the frame before to the end of this one." },
+            { Late, "How much longer it took than the normal frames around it." },
+            { Cause, "What took the largest part of the extra time." },
+            { Culprit, "The program, thread or driver of the main cause. Empty if there is none, or if it is not known." } });
         if (const ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsCount)
         {
             column_ = specs->Specs[0].ColumnIndex;
@@ -446,14 +441,12 @@ private:
                 ImGui::TableNextColumn();
                 cellNumber("+" + timeText(trace, slow.excess));
                 ImGui::TableNextColumn();
-                std::string cause = mainCauseLabel(slow, text);
-                if (!roomy && !text.who.empty()) cause += ": " + text.who;
+                const std::string cause = mainCauseLabel(slow, text, !roomy);
                 colorSwatch(causeColor(causeGroup(text.cause.category, text.cause.what)));
                 const float space = ImGui::GetContentRegionAvail().x;
                 clippedText(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), space, palette().text, cause);
                 ImGui::Dummy({ space, ImGui::GetTextLineHeight() });
-                if (tight || !text.culprit.empty() || !text.evidence.empty())
-                    tooltip((tight ? "The frame took " + took + "\n" : "") + text.title + (text.culprit.empty() ? "" : "\n" + text.culprit) + (text.evidence.empty() ? "" : "\n" + text.evidence));
+                tooltip(text.help + (tight ? "\nThe frame took " + took + "." : ""));
                 if (roomy)
                 {
                     ImGui::TableNextColumn();
@@ -473,9 +466,8 @@ private:
 
     void moveWithKeyboard(ViewContext& context, const SequenceBlame& blame)
     {
-        // F8 also works from other views, to go through the stutters while looking at the timeline.
-        const bool next = ImGui::Shortcut(ImGuiKey_DownArrow, ImGuiInputFlags_Repeat) || ImGui::Shortcut(ImGuiKey_F8, ImGuiInputFlags_Repeat | ImGuiInputFlags_RouteGlobal);
-        const bool previous = ImGui::Shortcut(ImGuiKey_UpArrow, ImGuiInputFlags_Repeat) || ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F8, ImGuiInputFlags_Repeat | ImGuiInputFlags_RouteGlobal);
+        // In the order of the list. F8 goes by time and belongs to the window, so that it also works from the other views.
+        const bool next = ImGui::Shortcut(ImGuiKey_DownArrow, ImGuiInputFlags_Repeat), previous = ImGui::Shortcut(ImGuiKey_UpArrow, ImGuiInputFlags_Repeat);
         if (next != previous) move(context, blame, context.selection().frame, next ? 1 : -1);
     }
 
@@ -516,9 +508,9 @@ private:
         {
             const bool named = ImGui::GetContentRegionAvail().x >= px(520);
             beginFlatButtons();
-            if (stepButton("Previous", Icon::Previous, !listed || position != order_.rows.begin(), named, "Previous in the list (Up arrow; Shift+F8 from any view)")) move(context, blame, frame, -1);
+            if (stepButton("Previous", Icon::Previous, !listed || position != order_.rows.begin(), named, "Previous in the list (Up arrow)\nShift+F8 goes to the previous one by time, from any view.")) move(context, blame, frame, -1);
             ImGui::SameLine(0, px(2));
-            if (stepButton("Next", Icon::Next, !listed || position + 1 != order_.rows.end(), named, "Next in the list (Down arrow; F8 from any view)")) move(context, blame, frame, 1);
+            if (stepButton("Next", Icon::Next, !listed || position + 1 != order_.rows.end(), named, "Next in the list (Down arrow)\nF8 goes to the next one by time, from any view.")) move(context, blame, frame, 1);
             ImGui::SameLine();
         }
         ImGui::AlignTextToFramePadding();
@@ -544,13 +536,14 @@ private:
         const FrameWindow& window = *std::ranges::lower_bound(blame.sequence.frames, frame, {}, &FrameWindow::frame);
         ImGui::PushFont(fonts().strong, kSubtitleSize);
         paragraph(window.verdict == FrameVerdict::Normal ? "This frame was not slow" : window.verdict == FrameVerdict::Pause ? "This is a pause, not a stutter"
-            : window.verdict == FrameVerdict::Idle ? "There was nothing to draw" : "This frame could not be judged",
+            : window.verdict == FrameVerdict::Idle ? "There was nothing to draw" : window.verdict == FrameVerdict::Away ? "Another program was in front of the game" : "This frame could not be judged",
             palette().text);
         ImGui::PopFont();
         const std::string took = timeText(trace, window.t1 - window.t0);
         if (window.verdict == FrameVerdict::Normal) paragraph(std::format("It took {}, and the frames around it {}.", took, timeText(trace, window.median)), palette().text);
         else if (window.verdict == FrameVerdict::Pause) paragraph(std::format("No new frame came for {}: loading, a menu or a hidden window.", took), palette().text);
         else if (window.verdict == FrameVerdict::Idle) paragraph(std::format("This program only draws when something changes, and nothing did for {}.", took), palette().text);
+        else if (window.verdict == FrameVerdict::Away) paragraph(std::format("It took {}. Many games slow down on purpose while they are not in front, so it is not counted.", took), palette().text);
         else paragraph(window.t1 ? "There are too few frames around it to compare with." : "The capture does not contain it whole.", palette().text);
     }
 

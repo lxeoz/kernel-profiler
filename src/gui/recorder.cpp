@@ -174,7 +174,12 @@ void Recorder::run(HWND owner, std::shared_ptr<Link> link, std::wstring program,
     {
         while (auto message = link->pipe->receive())
         {
-            if (message->verb() == "ready") link->proof = UniqueHandle();
+            if (message->verb() == "ready")
+            {
+                // It has no orders yet, and it ends when the pipe closes.
+                if (!sameVersion(*message)) return finish("kprof.exe is from another version of Kernel Profiler. Keep the two programs of the same download together.");
+                link->proof = UniqueHandle();
+            }
             handle(*message, folder);
         }
         if (link->pipe->closed())

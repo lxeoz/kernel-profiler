@@ -13,10 +13,14 @@ namespace kprof::gui
 {
 namespace
 {
+void join(std::string& text, std::string_view separator, std::string_view more)
+{
+    if (!more.empty()) text += std::format("{}{}", text.empty() ? "" : separator, more);
+}
+
 // Adds what is known beyond the category: a few words next to the culprit, and all of it for the tooltip.
 void addEvidence(const Trace& trace, const CauseEvidence& evidence, std::string& who, std::string& full)
 {
-    auto join = [](std::string& text, std::string_view separator, const std::string& more) { if (!more.empty()) text += (text.empty() ? "" : std::string(separator)) + more; };
     const std::vector<FileShare> files = evidence.files();
     if (std::ranges::any_of(files, [](const FileShare& f) { return f.file != kNoIndex; }))
     {
@@ -34,6 +38,14 @@ void addEvidence(const Trace& trace, const CauseEvidence& evidence, std::string&
         join(who, " · ", brief);
         join(full, "\n", recognized->text);
     }
+}
+
+// Who was behind a cause, complete: the process and the thread, and the part of each one if there were several.
+std::string fullCulprit(const Trace& trace, const FrameCause& cause, FrameNamer& namer)
+{
+    std::string text = culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, namer);
+    if (const std::string split = threadSplitText(trace, cause); !split.empty()) join(text, "\n", "By thread: " + split);
+    return text;
 }
 
 // Uses the same measure as Overview: how many of its frames have a conclusive diagnosis. Counts the frames where it is the
@@ -77,8 +89,10 @@ SequenceReport reportOf(const Trace& trace, const CpuUsage& usage, const GameStu
         row.who = culpritShortText(trace, presenter, same, namer);
         // The name of the thread helps to tell several copies of the same program apart.
         if (total.process != presenter.process && total.thread < trace.threads.size() && !trace.threads[total.thread].name.empty()) row.who += ", " + trace.threads[total.thread].name;
-        if (!row.who.empty() && total.category != CauseCategory::Interrupt && severalThreads(blame, total)) row.who += " and others";
-        row.culprit = culpritText(trace, total.process, total.thread, total.routine, total.category, namer);
+        const bool several = splitByThread(trace, total.threads).several;
+        if (!row.who.empty() && several && !row.who.ends_with(" and others")) row.who += " and others";
+        row.culprit = fullCulprit(trace, same, namer);
+        row.meaning = causeMeaning(same, presenter, several);
         row.rhythm = rhythmText(trace, total.period);
         addEvidence(trace, evidenceOf(trace, blame, total, reader), row.who, row.evidence);
         addDoubt(trace, blame, row);
@@ -86,11 +100,11 @@ SequenceReport reportOf(const Trace& trace, const CpuUsage& usage, const GameStu
     }
     if (blame.unexplained > 0)
     {
-        CauseRow row{ .title = "Unexplained", .culprit = "The capture does not say what happened during this time.", .excess = blame.unexplained };
+        CauseRow row{ .title = "Unexplained", .meaning = std::string(causeMeaning(FrameCause{}, {})), .evidence = unexplainedReason(trace, blame.slow), .excess = blame.unexplained };
         for (const SlowFrame& slow : blame.slow)
         {
             row.frames += slow.unexplained.excess > 0;
-            row.leading += slow.category == CauseCategory::Unknown;
+            row.leading += slow.category == CauseCategory::Unknown && isMostlyUnexplained(slow);
         }
         report.causes.insert(std::ranges::find_if(report.causes, [&](const CauseRow& r) { return r.excess < row.excess; }), std::move(row));
     }
@@ -101,17 +115,43 @@ SequenceReport reportOf(const Trace& trace, const CpuUsage& usage, const GameStu
     for (const SlowFrame& slow : blame.slow)
     {
         FrameRow row;
-        if (slow.category == CauseCategory::Unknown) row.title = causeShortTitle(CauseCategory::Unknown, SegmentKind::Unknown);
+        if (slow.category == CauseCategory::Unknown)
+        {
+            row.title = row.label = row.help = noCauseTitle(slow);
+            if (isMostlyUnexplained(slow)) join(row.help, "\n", causeMeaning(slow.unexplained, {}));
+            else
+            {
+                // None of them stands for the frame, so the largest are listed with what each one took.
+                constexpr size_t kListed = 4;
+                const Presenter presenter = presenterOf(trace, slow);
+                join(row.help, "\n", std::format("Unexplained: {}", timeText(trace, lostTo(slow, slow.unexplained))));
+                for (const FrameCause& c : slow.causes | std::views::take(kListed))
+                    if (!c.induced) join(row.help, "\n", std::format("{}: {}", causeLabel(c.category, causeTitle(c, presenter), culpritShortText(trace, presenter, c, namer)), timeText(trace, lostTo(slow, c))));
+            }
+            join(row.help, "\n", unexplainedReason(trace, { &slow, 1 }));
+        }
         else
         {
             const FrameCause& c = slow.causes[0];
             row.cause = idOf(c);
             row.title = causeShortTitle(c.category, c.what);
-            row.who = culpritShortText(trace, presenterOf(trace, slow), c, namer);
-            row.culprit = culpritText(trace, c.process, c.thread, c.routine, c.category, namer);
+            const Presenter presenter = presenterOf(trace, slow);
+            const std::string culprit = culpritShortText(trace, presenter, c, namer);
+            row.help = causeTitle(c, presenter);
+            join(row.help, "\n", fullCulprit(trace, c, namer));
+            join(row.help, "\n", causeMeaning(c, presenter, splitByThread(trace, c.threads).several));
             CauseEvidence evidence(trace, reader);
             evidence.add(slow, c);
-            addEvidence(trace, evidence, row.who, row.evidence);
+            std::string more, details;
+            addEvidence(trace, evidence, more, details);
+            join(row.help, "\n", details);
+            // A file says more than the thread that asked for it.
+            const bool file = c.category == CauseCategory::Disk || c.category == CauseCategory::HardFault;
+            row.who = file ? more : culprit;
+            join(row.who, " · ", file ? culprit : more);
+            row.label = causeLabel(c.category, row.title, culprit);
+            if (file || culprit.empty()) { row.label = row.title; join(row.label, ": ", row.who); }
+            else join(row.label, " · ", more);
         }
         report.frames.push_back(std::move(row));
     }
@@ -137,9 +177,9 @@ SharedReport stutterReport(const AnalysisContext& context, uint32_t process, std
     return report;
 }
 
-std::string mainCauseLabel(const SlowFrame& slow, const FrameRow& row)
+std::string mainCauseLabel(const SlowFrame& slow, const FrameRow& row, bool withWho)
 {
-    return (slow.conclusive() || slow.category == CauseCategory::Unknown ? "" : "Maybe: ") + row.title;
+    return (slow.conclusive() || slow.category == CauseCategory::Unknown ? "" : "Maybe: ") + (withWho ? row.label : row.title);
 }
 
 std::string framesTable(const Trace& trace, const SequenceBlame& blame, const SequenceReport& sequence, std::span<const uint32_t> rows)
@@ -152,6 +192,6 @@ std::string framesTable(const Trace& trace, const SequenceBlame& blame, const Se
         cells.push_back({ std::format("{:.3f}", trace.ms(slow.window.t0 - trace.start) / 1000), std::format("{:.1f}", trace.ms(slow.window.t1 - slow.window.t0)),
             std::format("{:.1f}", trace.ms(slow.excess)), mainCauseLabel(slow, sequence.frames[row]), sequence.frames[row].who });
     }
-    return tableText({ "At (s)", "Took (ms)", "Late by (ms)", "Main cause", "Culprit" }, cells);
+    return tableText({ "At (s)", "Took (ms)", "Late by (ms)", "Main cause", "Who or what" }, cells);
 }
 }

@@ -135,7 +135,7 @@ FrameSeries measureFrameSeries(const Trace& trace, const FrameSequence& sequence
         if (frame.shown > window.t0) facts.latency = frame.shown - window.t0;
         if (steps.known()) facts.parts = steps.of(frame);
         if (input.known()) facts.input = input.of(frame, window.t0);
-        if (series.limitsKnown && !isGap(window.verdict)) facts.limit = limitOf(walker.walk(frame.thread, window.t0, window.t1), facts, { frame.presentStart, frame.presentEnd }, card.tasksWithin(window.t0, window.t1)[(size_t)GpuTask::Main]);
+        if (series.limitsKnown && !isLeftOut(window.verdict)) facts.limit = limitOf(walker.walk(frame.thread, window.t0, window.t1), facts, { frame.presentStart, frame.presentEnd }, card.tasksWithin(window.t0, window.t1)[(size_t)GpuTask::Main]);
         series.frames.push_back(facts);
     }
     measureMotion(trace, steps, series);
@@ -261,7 +261,7 @@ FrameStats frameStats(const Trace& trace, const FrameSeries& series, int64_t t0,
         addMode(stats.modes, frame, source.mode);
         if (!frame.counts())
         {
-            ++stats.gaps;
+            ++(frame.window.verdict == FrameVerdict::Away ? stats.away : stats.gaps);
             previous = nullptr;
             continue;
         }

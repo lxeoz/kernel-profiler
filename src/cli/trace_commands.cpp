@@ -278,11 +278,22 @@ Result<void> events(const Options& options)
     auto trace = openTrace(options.trace);
     if (!trace) return std::unexpected(trace.error());
     auto game = chosenGame(*trace, options);
-    if (!game) return std::unexpected(game.error());
+    if (!game)
+    {
+        // Of a program that draws nothing there are still the priorities of its threads.
+        std::vector<uint32_t> matching;
+        for (uint32_t i = 0; i < trace->processes.size() && !options.process.empty(); ++i) if (matchesProcess(trace->processes[i], options.process)) matching.push_back(i);
+        if (matching.empty()) return std::unexpected(game.error());
+        printEvents(*trace, pcEvents(*trace, nullptr), options.rows);
+        for (uint32_t process : matching) printThreadEvents(*trace, process, threadEvents(*trace, process, nullptr), options.rows);
+        return {};
+    }
     // Nothing is downloaded, because which frames were slow does not depend on the names of functions.
     Symbolizer symbols(*trace, { .cacheDir = options.symbolCache, .allowDownload = false });
     const GameStudy study = studyGame(*trace, symbols, *game);
-    printEvents(*trace, pcEvents(*trace, study.hasFrames() ? &study.frames() : nullptr), options.rows);
+    const SequenceBlame* frames = study.hasFrames() ? &study.frames() : nullptr;
+    printEvents(*trace, pcEvents(*trace, frames), options.rows);
+    printThreadEvents(*trace, study.process, threadEvents(*trace, study.process, frames), options.rows);
     return {};
 }
 

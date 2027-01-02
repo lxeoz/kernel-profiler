@@ -5,8 +5,10 @@
 #include "analysis/frame_text.h"
 #include "analysis/gpu_clock.h"
 #include "analysis/report_names.h"
+#include "analysis/thread_use.h"
 #include "base/json.h"
 #include "base/text.h"
+#include "base/version.h"
 
 #include <algorithm>
 #include <chrono>
@@ -105,12 +107,14 @@ public:
         json_.field("format", kJsonReportFormat);
         json_.field("version", kJsonReportVersion);
         json_.field("generator", "Kernel-Profiler");
+        json_.field("generator_version", kProgramVersion);
         addCapture();
         addProgram();
         addFindings();
         addFigures();
         addLimit();
         addSlowFrames();
+        addThreads();
         addSettings();
         json_.endObject();
         return stop_.stop_requested() ? std::string() : json_.take();
@@ -223,6 +227,7 @@ private:
         json_.field("frames", stats.frames);
         json_.field("seconds", stats.seconds);
         json_.field("pauses", stats.gaps);
+        json_.field("frames_while_not_in_front", stats.away);
         json_.field("only_draws_on_change", study_.series[study_.main].onDemand);
         json_.field("average_fps", stats.averageFps);
         json_.field("low_1_percent_fps", stats.low1);
@@ -315,10 +320,29 @@ private:
         json_.field("group", causeGroupKey(causeGroup(category, what)));
         const bool driver = category == CauseCategory::Interrupt;
         text("program", driver || process == kNoIndex ? std::string() : names_.program(process));
+        if (!driver && process < trace_.processes.size() && names_.named(process) && !trace_.processes[process].services.empty()) texts("services", trace_.processes[process].services);
         text("thread", !driver && thread < trace_.threads.size() && isNamed(thread) ? trace_.threads[thread].name : std::string());
         const uint32_t module = driver ? frameModule(routine) : kNoModule;
         text("driver", module < trace_.modules.size() ? narrow(fileNameOf(trace_.modules[module].path)) : std::string());
         text("routine", driver && routine ? namer_.name(routine) : std::string());
+    }
+
+    // What part of the cause is due to each thread, largest first. Empty for a driver.
+    void threads(const std::vector<ThreadShare>& shares)
+    {
+        constexpr double kWorthListing = 0.01;
+        double all = 0;
+        for (const ThreadShare& share : shares) all += (double)share.ticks;
+        json_.beginArray("threads");
+        for (const ThreadShare& share : shares)
+        {
+            if ((double)share.ticks < kWorthListing * all) break;
+            json_.beginObject();
+            text("thread", share.thread < trace_.threads.size() && isNamed(share.thread) ? trace_.threads[share.thread].name : std::string());
+            percent("share_percent", (double)share.ticks / all);
+            json_.endObject();
+        }
+        json_.endArray();
     }
 
     void addSlowFrames()
@@ -342,6 +366,7 @@ private:
         {
             json_.beginObject();
             culprit(cause.category, cause.what, cause.process, cause.thread, cause.routine);
+            threads(cause.threads);
             ms("lost_ms", cause.excess);
             ms("worst_ms", cause.worst);
             json_.field("frames", cause.frames);
@@ -352,6 +377,7 @@ private:
         }
         json_.endArray();
         ms("unexplained_ms", blame.unexplained);
+        text("unexplained_why", unexplainedReason(trace_, blame.slow));
         json_.beginArray("list");
         for (const SlowFrame& slow : blame.slow)
         {
@@ -371,6 +397,7 @@ private:
         ms("usual_ms", slow.typical);
         ms("excess_ms", slow.excess);
         ms("unexplained_ms", slow.unexplained.excess);
+        text("unexplained_why", unexplainedReason(trace_, { &slow, 1 }));
         text("why", mainCauseText(trace_, slow, namer_));
         json_.field("group", causeGroupKey(causeGroup(slow)));
         json_.field("conclusive", slow.conclusive());
@@ -382,6 +409,7 @@ private:
         {
             json_.beginObject();
             culprit(cause.category, cause.what, cause.process, cause.thread, cause.routine);
+            threads(cause.threads);
             ms("excess_ms", cause.excess);
             ms("took_ms", cause.total);
             ms("usual_ms", cause.typical);
@@ -425,6 +453,51 @@ private:
                     text("text", givesAway(step) ? std::string() : step.text);
                     json_.endObject();
                 }
+        json_.endArray();
+    }
+
+    // The threads of the program that ran, those with the most CPU time first.
+    void addThreads()
+    {
+        if (study_.process == kNoIndex || trace_.schedule.runs.empty()) return json_.null("threads");
+        const std::vector<ThreadUse> uses = threadUses(trace_, trace_.start, trace_.end, stop_);
+        if (stop_.stop_requested()) return;         // some are missing
+        std::vector<uint32_t> threads;
+        for (uint32_t i = 0; i < uses.size(); ++i) if (trace_.threads[i].process == study_.process && uses[i].running > 0) threads.push_back(i);
+        std::ranges::stable_sort(threads, std::ranges::greater{}, [&](uint32_t i) { return uses[i].running; });
+        auto priority = [&](std::string_view name, auto value) { known(name, value.has_value(), (int)value.value_or(0)); };
+        auto real = [&](const std::optional<RealPriority>& p, int8_t RealPriority::*which) { return p ? std::optional((*p).*which) : std::nullopt; };
+        json_.beginArray("threads");
+        for (uint32_t i : threads)
+        {
+            const Thread& thread = trace_.threads[i];
+            const ThreadUse& use = uses[i];
+            json_.beginObject();
+            json_.field("id", thread.tid);
+            text("name", thread.name);
+            text("starts_in", startModuleName(trace_, i));
+            priority("base_priority", thread.basePriority);         // the first time and the last time that Windows said it
+            priority("last_base_priority", thread.lastBasePriority);
+            priority("usual_priority", real(use.priority, &RealPriority::usual));
+            priority("lowest_priority", real(use.priority, &RealPriority::lowest));
+            priority("highest_priority", real(use.priority, &RealPriority::highest));
+            text("cpus_allowed_by_affinity", allowedCpusText(trace_, i));
+            json_.field("affinity_changed", affinityChanged(trace_, i));
+            ms("cpu_ms", use.running);
+            ms("ready_without_cpu_ms", use.ready);
+            json_.field("times_preempted", use.preempted);
+            if (use.taker == kNoIndex) json_.null("preempted_most_by");
+            else
+            {
+                json_.beginObject("preempted_most_by");
+                text("program", names_.program(trace_.processOf(use.taker)));
+                text("thread", isNamed(use.taker) ? trace_.threads[use.taker].name : std::string());
+                priority("usual_priority", real(uses[use.taker].priority, &RealPriority::usual));
+                json_.field("times", use.takerTimes);
+                json_.endObject();
+            }
+            json_.endObject();
+        }
         json_.endArray();
     }
 

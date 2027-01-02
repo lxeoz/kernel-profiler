@@ -7,6 +7,8 @@
 #include "model/packed_names.h"
 #include "model/pc.h"
 #include "model/pipelines.h"
+#include "model/priorities.h"
+#include "model/window_focus.h"
 #include "model/schedule.h"
 #include "model/system.h"
 #include <cstdint>
@@ -49,6 +51,7 @@ struct Process
     uint32_t parent = 0;        // PID of the process that started it; 0 = unknown. If that one ended, its PID may belong to another
     bool started = false, ended = false;    // during the recording
     uint32_t exitCode = 0;      // only if it ended
+    std::vector<std::string> services;      // the Windows services in it, by the name that Windows shows; empty also if unknown
 };
 
 struct Thread
@@ -57,6 +60,13 @@ struct Thread
     uint32_t process = 0;       // index into Trace::processes
     int64_t t0 = 0, t1 = INT64_MAX;
     std::string name;
+    // What Windows says of the thread when it lists it: the first time, when it is created or the recording starts, and the
+    // last one, when it ends or the recording does. If they differ, it changed meanwhile, without saying when.
+    std::optional<int8_t> basePriority, lastBasePriority;   // nullopt = unknown
+    uint64_t affinity = 0, lastAffinity = 0;    // the CPUs it may run on, as bits within its processor group; 0 = unknown
+    bool ranOutsideAffinity = false;    // it ran on a CPU that it does not include, so it was another one in between
+    uint32_t startModule = kNoIndex;    // index into Trace::modules: the one with the function it starts in; kNoIndex = unknown
+    uint32_t serviceTag = 0;    // number of the service it works for, within its process; 0 = none or unknown
     // Scheduling, in QPC ticks
     int64_t running = 0;
     uint32_t switchesIn = 0;
@@ -128,6 +138,8 @@ struct Trace
     Network network;
     Audio audio;
     Pipelines pipelines;
+    Priorities priorities;
+    FocusChanges focus;
     Counters counters;
     // System configuration when it was recorded (key, value), in the order it was written.
     std::vector<std::pair<std::string, std::string>> environment;

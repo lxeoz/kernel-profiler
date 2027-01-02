@@ -107,11 +107,15 @@ void ProgramPicker::drawPicked(ViewContext& context)
 bool ProgramPicker::drawNoGame(ViewContext& context)
 {
     adopt(context);
-    const Selection& s = context.selection();
-    if (noGame_.empty() || lastPick_ || s.process || s.frame) return false;
+    if (!undecided(context)) return false;
     drawPicked(context);
     emptyState("No game in this capture", noGame_ + " To look at the frames of one of them, choose it above.");
     return true;
+}
+
+bool ProgramPicker::undecided(const ViewContext& context) const
+{
+    return !noGame_.empty() && !lastPick_ && !context.selection().process && !context.selection().frame;
 }
 
 bool ProgramPicker::drawChoice(ViewContext& context, const std::string& shown, bool none)

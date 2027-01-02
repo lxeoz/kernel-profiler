@@ -5,6 +5,7 @@
 #include "capture/graphics_providers.h"
 #include "capture/managed_code.h"
 #include "capture/new_file.h"
+#include "capture/services.h"
 #include "capture/session_names.h"
 #include "capture/system_providers.h"
 
@@ -243,6 +244,7 @@ Result<void> KernelSession::start(const Options& options)
 
     // Before opening the session: querying the GPU loads its driver, which must not show in the capture.
     Environment environment = describe("recording");
+    const std::string services = options.file.empty() ? std::string() : queryServices();
     if (options.profile == CaptureProfile::Diagnose) gpu_ = GpuMeter::prepare();
 
     if (ULONG s = interval_.set(10'000'000 / options.sampleHz); s != ERROR_SUCCESS)
@@ -285,6 +287,8 @@ Result<void> KernelSession::start(const Options& options)
         enableManagedCode(session_, warnings_);
         if (audio_ = enableAudioProvider(session_, warnings_); audio_) environment.push_back(recorded("capture_audio"));
         if (pipelines_ = enablePipelines(session_, warnings_); pipelines_) environment.push_back(recorded("capture_pipelines"));
+        if (priorities_ = enablePriorityChanges(session_, warnings_); priorities_) environment.push_back(recorded("capture_priorities"));
+        if (multimedia_ = enableMultimediaThreads(session_, warnings_); multimedia_) environment.push_back(recorded("capture_mmcss"));
         if (ULONG s = enableProcessMemory(session_); s != ERROR_SUCCESS)
             warnings_.push_back("Recording without the memory of each program: " + describeWin32(s));
         if (gpu_)
@@ -304,6 +308,8 @@ Result<void> KernelSession::start(const Options& options)
     if (!options.file.empty())
         if (ULONG s = writeEnvironment(session_, environment); s != ERROR_SUCCESS)
             warnings_.push_back("The trace does not include the PC settings: " + describeWin32(s));
+    // If this fails, the capture only lacks which services each svchost.exe has.
+    if (writesServices_ = !options.file.empty(); writesServices_) writeServices(session_, services);
     writesWindows_ = !options.file.empty() && options.profile != CaptureProfile::Cpu;
     // If this fails, the capture only lacks which screen the game was on.
     if (writesWindows_) writeWindows(session_);
@@ -318,6 +324,7 @@ ULONG KernelSession::stop(SessionProperties& counters)
     input_.reset();
     marks_.close();
     if (std::exchange(writesWindows_, false)) writeWindows(session_);
+    if (std::exchange(writesServices_, false)) writeServices(session_, queryServices());      // some may have started meanwhile
     return controlSession(std::exchange(session_, 0), counters, EVENT_TRACE_CONTROL_STOP);
 }
 
@@ -335,6 +342,8 @@ Environment KernelSession::describe(const char* mode) const
     if (extras_.allocations) environment.push_back(recorded("capture_allocations"));
     if (audio_) environment.push_back(recorded("capture_audio"));
     if (pipelines_) environment.push_back(recorded("capture_pipelines"));
+    if (priorities_) environment.push_back(recorded("capture_priorities"));
+    if (multimedia_) environment.push_back(recorded("capture_mmcss"));
     counters_.describe(environment);
     return environment;
 }

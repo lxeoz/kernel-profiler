@@ -144,6 +144,7 @@ ResultCard resultCard(const Trace& trace, const OverviewData& data, const CardOp
     }
     if (data.stats.gaps)
         card.remarks.push_back(std::format("Not counted: {} longer than {:.0f} s, for loading, a menu or a freeze", data.stats.gaps == 1 ? "a pause" : std::format("{} pauses", data.stats.gaps), FrameBlameOptions{}.pauseMs / 1000));
+    if (data.stats.away) card.remarks.push_back(std::format("Not counted: {} drawn while another program was in front", countText(data.stats.away, "frame", "frames")));
     card.figures = figuresOf(trace, data);
     bool toldUnexplained = false;
     for (const Finding* finding : shown)

@@ -1,6 +1,7 @@
 #include "analysis/frame_blame.h"
 #include "analysis/pipeline_use.h"
 #include "analysis/program_choice.h"
+#include "analysis/window_focus.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,6 +77,9 @@ void judgeGroup(const Trace& trace, std::span<FrameWindow*> group, const FrameBl
 void judgeSequence(const Trace& trace, FrameSequence& sequence, const FrameBlameOptions& options)
 {
     const int64_t pause = ticksOf(trace, options.pauseMs);
+    std::vector<AwaySpan> away = awaySpans(trace, sequence.process);
+    const auto presented = [&](const FrameWindow& window) { return trace.graphics.frames[window.frame].presentStart; };
+    if (!sequence.frames.empty() && awayShare(away, presented(sequence.frames.front()), presented(sequence.frames.back())) > options.mostAway) away.clear();
     std::vector<FrameWindow*> group;
     int64_t previousEnd = 0;
     for (FrameWindow& window : sequence.frames)
@@ -96,7 +100,9 @@ void judgeSequence(const Trace& trace, FrameSequence& sequence, const FrameBlame
             group.clear();
             continue;
         }
-        group.push_back(&window);
+        // The ones before and after it are still comparable with each other.
+        if (awayShare(away, t0, t1) > 0) window.verdict = FrameVerdict::Away;
+        else group.push_back(&window);
     }
     judgeGroup(trace, group, options);
 }
@@ -183,6 +189,16 @@ struct Tally
     std::vector<uint32_t> pipelines;
 
     void add(const CauseDetail& detail, int64_t ticks) { total += ticks; details[detail] += ticks; }
+    // By thread, and only those with time left after taking away the usual.
+    std::vector<ThreadShare> byThread() const
+    {
+        std::map<uint32_t, int64_t> sums;
+        for (const auto& [detail, ticks] : details) if (detail.thread != kNoIndex) sums[detail.thread] += ticks;
+        std::vector<ThreadShare> threads;
+        for (const auto& [thread, ticks] : sums) if (ticks > 0) threads.push_back({ thread, ticks });
+        std::ranges::stable_sort(threads, std::ranges::greater{}, &ThreadShare::ticks);
+        return threads;
+    }
     const CauseDetail& largest() const { return std::ranges::max_element(details, {}, [](const auto& d) { return d.second; })->first; }
 };
 struct Breakdown : std::map<CauseId, Tally>
@@ -235,11 +251,21 @@ public:
         slow.window = sequence.frames[position];
         slow.chain = walk(slow.window);
         Breakdown own = breakDown(trace_, slow.chain, meter_, pipelines_);
-        compare(slow, own, referencesFor(sequence, position));
+        compare(slow, own, referencesFor(sequence, position, slow.comparedWith));
         settleInduced(slow);
         rank(slow);
         judge(slow);
         return slow;
+    }
+
+    // The normal frames that were needed since the last call, sorted.
+    std::vector<NormalFrame> takeNormal()
+    {
+        std::vector<NormalFrame> frames;
+        for (auto& [frame, normal] : normal_) frames.push_back(std::move(normal.frame));
+        normal_.clear();
+        std::ranges::sort(frames, {}, &NormalFrame::frame);
+        return frames;
     }
 
 private:
@@ -250,7 +276,7 @@ private:
 
     // The nearest normal frames. Those far from the median are left out: they are often short because
     // they make up for a stutter, and do not represent an ordinary frame.
-    std::vector<const Breakdown*> referencesFor(const FrameSequence& sequence, size_t position)
+    std::vector<const Breakdown*> referencesFor(const FrameSequence& sequence, size_t position, std::vector<uint32_t>& which)
     {
         const auto& frames = sequence.frames;
         const int64_t median = frames[position].median;
@@ -273,8 +299,13 @@ private:
         {
             // Kept, because consecutive stutters share neighbours.
             auto [it, added] = normal_.try_emplace(window->frame);
-            if (added) it->second = breakDown(trace_, walk(*window), meter_, pipelines_);
-            references.push_back(&it->second);
+            if (added)
+            {
+                const WakeChain chain = walk(*window);
+                it->second = { breakDown(trace_, chain, meter_, pipelines_), { window->frame, window->t0, window->t1, workIn(chain) } };
+            }
+            references.push_back(&it->second.parts);
+            which.push_back(window->frame);
         }
         return references;
     }
@@ -323,6 +354,7 @@ private:
                 for (const auto& [detail, ticks] : usual->second.details) tally.details[detail] -= ticks / count;
             cause.thread = tally.largest().thread;
             cause.routine = tally.largest().routine;
+            if (cause.excess > 0) cause.threads = tally.byThread();
             if (key.what == SegmentKind::Running && cause.excess > 0)
             {
                 cause.work = compareWork(trace_, usual == sums.end() ? CounterTotals() : usual->second.counters.scaled(1.0 / (double)count), tally.counters);
@@ -434,7 +466,12 @@ private:
     CounterMeter meter_;
     CoreHabits habits_;
     PipelineIndex pipelines_;
-    std::unordered_map<uint32_t, Breakdown> normal_;
+    struct Normal
+    {
+        Breakdown parts;
+        NormalFrame frame;
+    };
+    std::unordered_map<uint32_t, Normal> normal_;
     std::vector<std::pair<int64_t, int64_t>> sampled_;      // first and last sample of each CPU
 };
 
@@ -532,11 +569,17 @@ std::vector<CauseTotal> totalCauses(std::span<const SlowFrame* const> frames, bo
         {
             if (cause.induced) continue;
             Sum& sum = sums[idOf(cause)];
-            sum.tally.add({ cause.thread, cause.routine }, cause.excess);
+            const int64_t lost = lostTo(*slow, cause);
+            sum.total.excess += lost;
+            // What its threads took can be more than the cause, because others may have taken less than usual.
+            double all = 0;
+            for (const ThreadShare& share : cause.threads) all += (double)share.ticks;
+            for (const ThreadShare& share : cause.threads) sum.tally.details[{ share.thread, cause.routine }] += (int64_t)((double)lost * (double)share.ticks / all);
+            if (cause.threads.empty()) sum.tally.details[{ cause.thread, cause.routine }] += lost;
             ++sum.total.frames;
-            if (cause.excess > sum.total.worst)
+            if (sum.total.worstFrame == kNoIndex || lost > sum.total.worst)
             {
-                sum.total.worst = cause.excess;
+                sum.total.worst = lost;
                 sum.total.worstFrame = slow->window.frame;
             }
             if (&cause == &slow->causes[0] && slow->category != CauseCategory::Unknown) sum.led.push_back(slow);
@@ -553,7 +596,7 @@ std::vector<CauseTotal> totalCauses(std::span<const SlowFrame* const> frames, bo
         total.process = id.process;
         total.thread = sum.tally.largest().thread;
         total.routine = sum.tally.largest().routine;
-        total.excess = sum.tally.total;
+        total.threads = sum.tally.byThread();
         total.leading = (uint32_t)sum.led.size();
         if (withPeriod) total.period = periodOf(std::move(sum.led));
         totals.push_back(total);
@@ -569,6 +612,31 @@ std::vector<const SlowFrame*> pointersTo(const std::vector<SlowFrame>& slow)
     return pointers;
 }
 
+}
+
+int64_t lostTo(const SlowFrame& slow, const FrameCause& part)
+{
+    if (part.induced || part.excess <= 0 || slow.excess <= 0) return 0;
+    int64_t all = slow.unexplained.excess;
+    for (const FrameCause& cause : slow.causes) if (!cause.induced) all += cause.excess;
+    return all == slow.excess ? part.excess : (int64_t)((double)part.excess * (double)slow.excess / (double)all);
+}
+
+std::vector<WorkSpan> workIn(const WakeChain& chain)
+{
+    std::vector<WorkSpan> work;
+    for (const ChainSegment& s : chain.segments)
+        if (s.kind == SegmentKind::Running) work.push_back({ s.t0, s.t1, s.thread, s.hop ? CauseCategory::OtherThread : CauseCategory::OwnCpu });
+    return work;
+}
+
+bool isMostlyUnexplained(const SlowFrame& slow) { return lostTo(slow, slow.unexplained) * 2 >= slow.excess; }
+
+int64_t timeLost(const SequenceBlame& blame)
+{
+    int64_t lost = 0;
+    for (const SlowFrame& slow : blame.slow) lost += std::max<int64_t>(slow.excess, 0);
+    return lost;
 }
 
 std::vector<FrameSequence> judgeFrames(const Trace& trace, const FrameBlameOptions& options)
@@ -622,11 +690,12 @@ FrameBlame blameJudged(const Trace& trace, std::vector<FrameSequence> sequences,
         {
             if (sequence.frames[i].verdict != FrameVerdict::Slow) continue;
             blame.slow.push_back(blamer.blame(sequence, i));
-            blame.unexplained += blame.slow.back().unexplained.excess;
+            blame.unexplained += lostTo(blame.slow.back(), blame.slow.back().unexplained);
             if (!blame.slow.back().undecided) continue;
             ++blame.undecided;
             blame.kernelNames = std::min(blame.kernelNames, blame.slow.back().chain.kernelNames);
         }
+        blame.normal = blamer.takeNormal();
         blame.display = checkDisplay(trace, sequence, blame.slow, options);
         blame.conclusive = (uint32_t)std::ranges::count_if(blame.slow, &SlowFrame::conclusive);
         auto slow = pointersTo(blame.slow);

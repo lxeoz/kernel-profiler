@@ -34,7 +34,7 @@ FrameStrip makeStrip(const FrameSequence& sequence)
         const uint32_t position = (uint32_t)strip.windows.size();
         intervals.push_back({ window.t0, window.t1, position });
         if (window.verdict == FrameVerdict::Slow) strip.slow.push_back(position);
-        if (!isGap(window.verdict))
+        if (!isLeftOut(window.verdict))
         {
             lengths.push_back(window.t1 - window.t0);
             slowest = std::max(slowest, lengths.back());

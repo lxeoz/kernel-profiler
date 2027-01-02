@@ -19,7 +19,7 @@ constexpr Entry kGeneral[] = {
     { "Ctrl+P", "Find a view, function, thread, process or module" },
     { "Ctrl+F", "Search in the view" },
     { "Alt+Left, Alt+Right", "Previous and next selection" },
-    { "F8, Shift+F8", "Next and previous slow frame" },
+    { "F8, Shift+F8", "Next and previous slow frame, by time" },
     { "F11", "Show only this view, or all of them again" },
     { "Double-click a tab", "The same" },
     { "Ctrl+W, middle click", "Close this view, or the tab clicked" },
@@ -48,6 +48,9 @@ constexpr Entry kTimeline[] = {
     { "N, P", "Next and previous slow frame" },
     { "Home", "Whole capture" },
     { "Esc", "Remove the range, then whole capture" },
+};
+constexpr Entry kStutters[] = {
+    { "Up, Down", "Previous and next slow frame of the list, in its order" },
 };
 constexpr Entry kFrames[] = {
     { "Left, Right", "Go from frame to frame" },
@@ -123,6 +126,7 @@ void ShortcutsWindow::draw(std::span<const std::string> views, const remote::Rec
         hotkey(recording.mark, "Mark the moment");
     });
     group("Timeline", kTimeline);
+    group("Stutters", kStutters);
     group("Frames, on its first chart", kFrames);
     group("Flame graph", kFlameGraph);
     group("Call tree", kCallTree);

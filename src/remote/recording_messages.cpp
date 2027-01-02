@@ -1,4 +1,5 @@
 #include "remote/recording_messages.h"
+#include "base/version.h"
 
 #include <algorithm>
 #include <cmath>
@@ -215,6 +216,9 @@ std::optional<Recovered> recovered(const Message& m)
     r.state = *state;
     return r;
 }
+
+Message readyMessage() { return Message("ready").set("version", kProgramVersion); }
+bool sameVersion(const Message& ready) { return ready.text("version") == kProgramVersion; }
 
 Message toMessage(const Problem& p) { return Message("problem").set("text", p.text).set("goeson", p.goesOn); }
 

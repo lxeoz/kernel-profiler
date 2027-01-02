@@ -48,7 +48,7 @@ Cause describe(const Trace& trace, uint32_t home, FindingKind kind, const CauseT
     case FindingKind::OwnThread:
         return total.what == SegmentKind::Timer ? Cause{ base + ":asleep", "The game waited for another of its threads, which was asleep" }
             : total.what == SegmentKind::Ready ? Cause{ base + ":loop", "The game waited for another of its threads, which was waiting in a loop" }
-            : Cause{ base + ":busy", "The game waited for another of its threads, which was busy" };
+            : Cause{ base + ":busy", "The game waited for another of its threads, which was still working" };
     case FindingKind::OtherProgram:      return ofProgram("The game waited for ", "");
     case FindingKind::BackgroundCpu:     return ofProgram("", " took the CPU from the game");
     case FindingKind::GpuShared:         return ofProgram("The graphics card was busy with ", "");

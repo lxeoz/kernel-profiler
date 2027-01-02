@@ -1,4 +1,6 @@
 #include "gui/views/functions_scope.h"
+#include "analysis/culprit_names.h"
+#include "analysis/process_label.h"
 #include "base/text.h"
 
 #include <imgui_internal.h>
@@ -74,12 +76,12 @@ std::string describeRange(const Trace& trace, TimeRange range)
 std::string describeScope(const Trace& trace, const Scope& scope)
 {
     std::string out;
-    if (scope.process && *scope.process < trace.processes.size()) out = trace.processes[*scope.process].name;
+    if (scope.process && *scope.process < trace.processes.size()) out = processLabel(trace.processes[*scope.process]);
     if (scope.thread && *scope.thread < trace.threads.size())
     {
         const Thread& thread = trace.threads[*scope.thread];
-        if (out.empty()) out = trace.processes[thread.process].name;
-        out += " · thread " + std::to_string(thread.tid) + (thread.name.empty() ? "" : " " + thread.name);
+        if (out.empty()) out = processLabel(trace.processes[thread.process]);
+        out += " · thread " + (thread.name.empty() ? threadLabel(trace, *scope.thread) : std::to_string(thread.tid) + " " + thread.name);
     }
     if (out.empty()) out = "All processes";
     if (scope.cpu) out += " · CPU " + std::to_string(*scope.cpu);

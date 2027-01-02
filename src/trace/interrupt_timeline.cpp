@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <tuple>
-#include <unordered_map>
 
 namespace kprof
 {
@@ -32,15 +31,12 @@ void computeNesting(std::vector<Interrupt>& interrupts)
     for (Interrupt& interrupt : interrupts) interrupt.nested = std::min(interrupt.nested, interrupt.t1 - interrupt.t0);
 }
 
-void flagSamplesInInterrupts(std::vector<Sample>& samples, const std::vector<Interrupt>& interrupts)
+InterruptTimes::InterruptTimes(const std::vector<Interrupt>& interrupts)
 {
-    struct Busy { int64_t t0, t1; };
-    std::unordered_map<uint32_t, std::vector<Busy>> busyByCpu;
-    for (const Interrupt& interrupt : interrupts) busyByCpu[interrupt.cpu].push_back({ interrupt.t0, interrupt.t1 });
-
-    for (auto& [cpu, busy] : busyByCpu)
+    for (const Interrupt& interrupt : interrupts) byCpu_[interrupt.cpu].push_back({ interrupt.t0, interrupt.t1 });
+    for (auto& [cpu, busy] : byCpu_)
     {
-        // Merge overlaps so that each sample only needs one interval checked.
+        // Merge overlaps so that each query only needs one interval checked.
         std::ranges::sort(busy, {}, &Busy::t0);
         size_t merged = 0;
         for (const Busy& current : busy)
@@ -50,13 +46,19 @@ void flagSamplesInInterrupts(std::vector<Sample>& samples, const std::vector<Int
         }
         busy.resize(merged);
     }
+}
 
-    for (Sample& sample : samples)
-    {
-        auto it = busyByCpu.find(sample.cpu);
-        if (it == busyByCpu.end()) continue;
-        auto next = std::ranges::upper_bound(it->second, sample.time, {}, &Busy::t0);
-        sample.inInterrupt = next != it->second.begin() && sample.time <= std::prev(next)->t1;
-    }
+bool InterruptTimes::inside(uint32_t cpu, int64_t time) const
+{
+    const auto it = byCpu_.find(cpu);
+    if (it == byCpu_.end()) return false;
+    const auto next = std::ranges::upper_bound(it->second, time, {}, &Busy::t0);
+    return next != it->second.begin() && time <= std::prev(next)->t1;
+}
+
+void flagSamplesInInterrupts(std::vector<Sample>& samples, const std::vector<Interrupt>& interrupts)
+{
+    const InterruptTimes busy(interrupts);
+    for (Sample& sample : samples) sample.inInterrupt = busy.inside(sample.cpu, sample.time);
 }
 }

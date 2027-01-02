@@ -25,17 +25,21 @@ public:
     // A text without folders, private words or the programs that must not be named. The result is plain text: escape it
     // before writing it to a page.
     std::string clean(std::string_view text) const;
-    std::string program(uint32_t process) const;
+    std::string program(uint32_t process) const;            // the name of its file
+    std::string label(uint32_t process) const;              // with its services, if it has any
     bool named(uint32_t process) const;
     // How many different programs must not be named.
     size_t unnamed() const { return hidden_.size(); }
 
 private:
     std::string withoutTheirThreads(std::string_view text) const;
+    std::string withoutTheirServices(std::string_view text) const;
 
     const Trace& trace_;
     // Names of threads of the hidden programs, by how a sentence mentions their program: " of other.exe (123)".
     std::vector<std::pair<std::string, std::vector<std::string>>> threads_;
+    // How a text calls each hidden program that has Windows services in it, and the same without them.
+    std::vector<std::pair<std::string, std::string>> services_;
     std::vector<std::string> private_;
     std::vector<std::string> hidden_;       // names of programs, longest first
 };

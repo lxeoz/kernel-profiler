@@ -115,6 +115,9 @@ private:
     CaptureExtras extras_;
     bool audio_ = false;                // whether sound cuts are being recorded
     bool pipelines_ = false;            // whether the creation of pipelines is being recorded
+    bool priorities_ = false;           // whether the changes of priority are being recorded
+    bool multimedia_ = false;           // whether the threads that join MMCSS are being recorded
+    bool writesServices_ = false;       // like the next one, but also with CaptureProfile::Cpu
     bool writesWindows_ = false;        // only when recording to a file: in memory it would be overwritten, and each snapshot writes its own
     std::vector<std::string> warnings_;
     SessionProperties last_;            // reserved in advance, so that stopping cannot fail for lack of memory

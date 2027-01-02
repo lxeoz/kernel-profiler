@@ -58,6 +58,13 @@ private:
 
 // A few options side by side, always visible. Returns the current one.
 int segmented(const char* id, int current, std::initializer_list<std::pair<const char*, const char*>> labelsAndHelp);
+// What the figures of code mean, for the headers of the tables that have them.
+constexpr const char* kSelfHelp = "Time in the function itself, without what it calls.";
+constexpr const char* kSelfShareHelp = "Self, as a part of all the time in the selection.";
+constexpr const char* kTotalHelp = "Self, plus everything it calls.";
+constexpr const char* kTotalShareHelp = "Total, as a part of all the time in the selection. They add up to more than 100%, because what is called is also in whoever calls it.";
+constexpr const char* kSelfSamplesHelp = "In how many of the CPU readings it was the one running.";
+constexpr const char* kTotalSamplesHelp = "In how many of the CPU readings it was running, or something that it had called.";
 // A warning with its icon, aligned with the buttons of the line.
 void warningText(std::string_view value);
 float warningTextWidth(std::string_view value);

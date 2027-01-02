@@ -13,7 +13,7 @@ std::string_view causeTitle(CauseCategory category, SegmentKind what = SegmentKi
 
 // The culprit in one line: process (PID) and thread (TID), or the routine of a driver.
 std::string culpritText(const Trace& trace, uint32_t process, uint32_t thread, Frame routine, CauseCategory category, FrameNamer& namer);
-// What it was doing meanwhile, if that adds to the category: "which was working". Otherwise empty.
+// What it was doing meanwhile, if that adds to the category: "which was still working". Otherwise empty.
 std::string_view activityText(CauseCategory category, SegmentKind what);
 // The function with the most samples during the cause. Empty without samples, as in a wait.
 std::string hottestFunction(const Trace& trace, const SlowFrame& slow, const FrameCause& cause, FrameNamer& namer);
@@ -30,14 +30,41 @@ struct Presenter
 Presenter presenterOf(const Trace& trace, const SlowFrame& slow);
 // causeTitle with what is known besides the category: "Sleeping on a timer".
 std::string_view causeTitle(const FrameCause& cause, Presenter presenter);
-// To go after "went to": "waiting for its thread lock-holder, which was busy". several: the cause comes from several threads,
-// and the one that it names is only the largest. files: what the disk was busy with, if known.
-std::string causePhrase(const Trace& trace, Presenter presenter, const FrameCause& cause, FrameNamer& namer, bool several = false, std::string_view files = {});
+// What that means for the game, in one or two sentences for who has never heard of threads.
+// several: whether it comes from several threads.
+std::string_view causeMeaning(const FrameCause& cause, Presenter presenter, bool several = false);
+// The cause and who or what was behind it, in one line that cannot be read backwards: "Waited for GameThread", "Lost the CPU to
+// chrome.exe", "Disk: level.pak". title: what to say if who is empty, and before it in the causes without a verb of their own.
+std::string causeLabel(CauseCategory category, std::string_view title, std::string_view who);
+// What to say instead of a cause for a frame without a main one: "Unexplained" or "Several causes".
+std::string_view noCauseTitle(const SlowFrame& slow);
+
+// How a cause is divided among threads. A single one that took nearly everything stands for all of it.
+struct ThreadSplit
+{
+    bool several = false;
+    bool mostly = false;                    // top took more than half
+    std::string top;                        // the name of the largest; several threads with the same name count as one
+    std::string text;                       // "GameThread 62%, RHIThread 25%, others 13%"; empty if it is only one or all have the same name
+};
+ThreadSplit splitByThread(const Trace& trace, std::span<const ThreadShare> threads);
+// That text for a cause, only if it is about what those threads were doing. In the others, the threads are the ones that waited.
+std::string threadSplitText(const Trace& trace, const FrameCause& cause);
+
+// Why a stretch of a frame is not explained, to go after "it was stopped:". Empty if it is explained.
+std::string unknownReasonText(const Trace& trace, const ChainSegment& segment);
+// What was missing to explain the unexplained part of those frames, in a sentence that names the main reason, even if it is spread
+// over many small pieces. Empty if there is no such part.
+std::string unexplainedReason(const Trace& trace, std::span<const SlowFrame> frames);
+
+// To go after "went to": "waiting for its thread lock-holder, which was still working". files: what the disk was busy with, if known.
+std::string causePhrase(const Trace& trace, Presenter presenter, const FrameCause& cause, FrameNamer& namer, std::string_view files = {});
+// "other threads of its own, mostly RHIThread (62%)". Only for several threads.
+std::string threadsText(const Trace& trace, uint32_t home, uint32_t process, const ThreadSplit& split);
 // The culprit in a few words. Empty if it is the presenting thread itself.
 std::string culpritShortText(const Trace& trace, Presenter presenter, const FrameCause& cause, FrameNamer& namer);
 // The cause without its figures, to describe a total with the functions above.
 FrameCause asCause(const CauseTotal& total);
-bool severalThreads(const SequenceBlame& blame, const CauseTotal& total);       // whether it comes from more than one thread
 std::string rhythmText(const Trace& trace, const Periodicity& period);          // "every 500 ms"; empty without a rhythm
 
 // What the hardware counters say about the frames that have it as their main cause: " In 5 of the 6 frames it leads, ...",

@@ -1,15 +1,16 @@
+#include "analysis/diagnosis_text.h"
 #include "analysis/interrupt_costs.h"
 #include "analysis/interrupt_impact.h"
 #include "gui/views/code_link.h"
 #include "gui/views/copy_button.h"
 #include "gui/views/functions_scope.h"
+#include "gui/views/program_picker.h"
 #include "session/driver_names.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <numeric>
-#include <unordered_set>
 
 // The DPC and ISR view: interrupts by routine and by CPU. It is a good example of a view with a
 // background calculation that also depends on the names of functions.
@@ -62,9 +63,7 @@ public:
             return;
         }
         const Trace& trace = context.trace();
-        if (!presentersKnown_) findPresenters(trace);
-        const std::optional<uint32_t>& chosen = context.selection().process;
-        const Key key{ context.selection().range, context.selection().cpu, chosen && presenters_.contains(*chosen) ? *chosen : mainPresenter_ };
+        const Key key{ context.selection().range, context.selection().cpu, presenterFor(context) };
         const Costs* costs = costs_.get(context.document(), key, UsesNames::Yes, [key](const AnalysisContext& c, std::stop_token stop) { return calculate(c, key, stop); });
 
         // An interrupt runs on top of any thread, so the selected process and thread do not apply.
@@ -112,7 +111,7 @@ private:
     {
         TimeRange range;
         std::optional<uint32_t> cpu;
-        uint32_t presenter = kNoIndex;          // whose frames count
+        std::optional<Document::ProgramPick> presenter;     // whose frames count
         bool operator==(const Key&) const = default;
     };
     struct Costs
@@ -121,8 +120,8 @@ private:
         std::vector<InterruptCost> routines;    // of the chosen CPU
         std::vector<std::string> drivers;       // what each driver is; parallel to routines
         std::vector<InterruptImpact> impact;    // on the frames; parallel to routines
-        uint32_t presenter = kNoIndex, frames = 0;
-        int64_t frameTime = 0;
+        uint32_t frames = 0;                    // looked at; 0 if nothing can be said about them
+        int64_t frameTime = 0, taken = 0;       // and how much of it all of these took
         std::vector<CpuInterruptLoad> cpus;     // all of them, so that another one can be chosen
         size_t count = 0;
     };
@@ -168,11 +167,12 @@ private:
     static void addImpact(Costs& out, const Trace& trace, FrameNamer& names, std::stop_token stop)
     {
         out.impact.resize(out.routines.size());
-        out.presenter = out.key.presenter;
-        if (out.presenter == kNoIndex) return;
-        const FrameInterrupts found = interruptImpact(trace, out.presenter, out.key.range.t0, out.key.range.t1, names, stop);
+        if (!out.key.presenter) return;
+        const FrameInterrupts found = interruptImpact(trace, { .process = out.key.presenter->process, .swapChain = out.key.presenter->swapChain,
+            .t0 = out.key.range.t0, .t1 = out.key.range.t1, .cpu = out.key.cpu }, names, stop);
         out.frames = found.frames;
         out.frameTime = found.time;
+        out.taken = found.taken;
         for (size_t i = 0; i < out.routines.size(); ++i)
             for (const InterruptImpact& impact : found.routines)
                 if (impact.routine == out.routines[i].routine && impact.isr == out.routines[i].isr) out.impact[i] = impact;
@@ -194,20 +194,49 @@ private:
         return interrupt;
     }
 
-    void findPresenters(const Trace& trace)
+    // The program whose frames the other views show. The desktop only counts if it is the one selected.
+    std::optional<Document::ProgramPick> presenterFor(const ViewContext& context)
     {
-        presentersKnown_ = true;
-        mainPresenter_ = mainPresenter(trace);
-        for (const GameFrame& frame : trace.graphics.frames) presenters_.insert(frame.process);
+        picker_.attach(context.document());
+        if (picker_.empty()) return {};
+        picker_.follow(context);
+        if (!hasPrograms_) hasPrograms_ = mainPresenter(context.trace()) != kNoIndex;
+        const PickedProgram& chosen = picker_.chosen();
+        if (!*hasPrograms_ && context.selection().process != chosen.process) return {};
+        return Document::ProgramPick{ chosen.process, chosen.swapChain };
     }
+
+    static bool partial(const Trace& trace, const Costs& all) { return all.key.range.t0 > trace.start || all.key.range.t1 < trace.end; }
 
     static std::string impactHelp(const Trace& trace, const Costs& all, const InterruptImpact& impact)
     {
-        if (all.presenter == kNoIndex) return "There are no frames in this capture.";
-        const std::string& program = trace.processes[all.presenter].name;
-        if (!impact.total) return std::format("It did not hold up any of the {} frames of {} looked at.", formatCount(all.frames), program);
-        return std::format("Time it took from the threads that the frames of {} were waiting for: {} of the time of those frames.\nIt touched {} of {} frames, and {} at most in one.",
-            program, formatPercent((double)impact.total, (double)all.frameTime), formatCount(impact.frames), formatCount(all.frames), formatDuration(trace, impact.worst));
+        if (!all.key.presenter) return "There are no frames in this capture.";
+        const std::string& program = trace.processes[all.key.presenter->process].name;
+        if (trace.schedule.runs.empty()) return "Not known: this capture does not say what each thread was doing.";
+        if (!all.frames) return std::format("{} was not making a frame {}, or it was in a pause.", program, partial(trace, all) ? "in the selected time" : "that could be looked at");
+        const std::string frames = std::format("{} {}", formatCount(all.frames), all.frames == 1 ? "frame" : "frames");
+        std::string limits = partial(trace, all) ? " in the selected time" : "";
+        if (all.key.cpu) limits += std::format(" on CPU {}", *all.key.cpu);
+        if (!limits.empty()) limits = "\nOnly what it did" + limits + " counts.";
+        if (!impact.total) return std::format("It did not hold up the {} of {} looked at.", frames, program) + limits;
+        return std::format("Time it took from the threads that the frames of {} were waiting for: {} of the time of those frames.\nIt touched {} of {}, and {} at most in one.",
+            program, formatPercent((double)impact.total, (double)all.frameTime), formatCount(impact.frames), frames, formatDuration(trace, impact.worst)) + limits;
+    }
+
+    // What all of them together did to the frames, because the totals alone look like a problem when they are not.
+    static std::string impactSummary(const Trace& trace, const Costs& all)
+    {
+        if (!all.frames) return {};
+        const std::string& program = trace.processes[all.key.presenter->process].name;
+        const std::string when = partial(trace, all) ? " in the selected time" : "";
+        std::string text;
+        if (all.taken)
+        {
+            const double share = (double)all.taken / (double)all.frameTime;
+            text = std::format("These took {} from the frames of {}{}, {} of their time.", formatDuration(trace, all.taken), program, when, share < 0.0001 ? "less than 0.01%" : formatPercent(share, 1));
+        }
+        else text = std::format("{} of these held up the frames of {}{}.", missingDataText(trace).empty() ? "None" : "As far as this capture shows, none", program, when);
+        return text + " The totals are what they took from " + (all.key.cpu ? std::format("CPU {}.", *all.key.cpu) : "all the CPUs of the PC.");
     }
 
     // The title of a table when both are visible, with its copy button at the other end.
@@ -236,7 +265,7 @@ private:
         const InterruptCost& c = all.routines[row];
         auto micros = [&](int64_t ticks) { return formatMicros(trace.ms(ticks) * 1000); };
         const uint32_t cpu = busiestCpu(c);
-        return { c.routine, all.drivers[row], c.isr ? "ISR" : "DPC", all.presenter == kNoIndex ? "" : all.impact[row].total ? formatMs(trace.ms(all.impact[row].total)) : "none",
+        return { c.routine, all.drivers[row], c.isr ? "ISR" : "DPC", !all.frames ? "–" : all.impact[row].total ? formatMs(trace.ms(all.impact[row].total)) : "none",
             formatCount(c.count), formatMs(trace.ms(c.exclusive)), micros(c.median), micros(c.p99), micros(c.longest), formatCount(c.over100us), "",
             c.interval ? formatDuration(trace, c.interval) : "", std::to_string(cpu) + " (" + std::to_string((int)(100.0 * c.countByCpu[cpu] / c.count + 0.5)) + "%)" };
     }
@@ -251,13 +280,16 @@ private:
         }
         const Trace& trace = context.trace();
         if (titled) drawTitle(context, "By routine", copyRoutines_);
+        if (const std::string summary = impactSummary(trace, all); !summary.empty()) wrapped(palette().text, summary);
         if (!beginTable("table", ColumnCount, kTableWidth)) return;
         ImGui::TableSetupColumn("Routine", ImGuiTableColumnFlags_WidthStretch, 1.3f);
         ImGui::TableSetupColumn("What it is", ImGuiTableColumnFlags_WidthStretch, 1);
         setupColumn("Type", 38);
-        setupColumn("On frames", 82, kNumeric);
+        // With frames to look at, what matters of an interrupt is what it took from them.
+        const bool byFrames = all.key.presenter && !trace.schedule.runs.empty();
+        setupColumn("On frames", 82, kNumeric | (byFrames ? ImGuiTableColumnFlags_DefaultSort : 0));
         setupColumn("Count", 60, kNumeric);
-        setupColumn("Total", 140, ImGuiTableColumnFlags_DefaultSort | kNumeric);
+        setupColumn("Total", 140, kNumeric | (byFrames ? 0 : ImGuiTableColumnFlags_DefaultSort));
         setupColumn("Median", 70, kNumeric);
         setupColumn("p99", 70, kNumeric);
         setupColumn("Max", 75, kNumeric);
@@ -265,7 +297,16 @@ private:
         setupColumn("Durations", 82, ImGuiTableColumnFlags_NoSort);
         setupColumn("Interval", 80, kNumeric);
         setupColumn("CPU", 75, kNumeric);
-        tableHeaders();
+        tableHeaders({
+            { Kind, "ISR: the first answer to a device. DPC: the work it leaves for a moment later." },
+            { OnFrames, "Time it took from the frames: only when it stopped a thread that a frame was waiting for." },
+            { Total, "All its time added up, without other interrupts that ran on top of it." },
+            { Median, "Half of the times it took this long or less." },
+            { P99, "99 of every 100 took this long or less." },
+            { Long, "How many times it took longer than 100 µs." },
+            { Spread, "How many were short and how many long, from under 2 µs on the left to over 1 ms on the right." },
+            { Interval, "Usual time from one start to the next." },
+            { Busiest, "The CPU that handled it most often, and its share." } });
 
         const auto& rows = order_.sort(costs.size(), costs_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const InterruptCost &x = costs[a], &y = costs[b];
@@ -274,7 +315,7 @@ private:
             case Routine: return x.routine <=> y.routine;
             case What: return all.drivers[a] <=> all.drivers[b];
             case Kind: return x.isr <=> y.isr;
-            case OnFrames: return all.impact[a].total <=> all.impact[b].total;
+            case OnFrames: return std::pair(all.impact[a].total, x.exclusive) <=> std::pair(all.impact[b].total, y.exclusive);
             case Count: return x.count <=> y.count;
             case Median: return x.median <=> y.median;
             case P99: return x.p99 <=> y.p99;
@@ -397,7 +438,9 @@ private:
             setupColumn("CPU", 32);
             setupColumn("DPC", 0, kNumeric);
             setupColumn("ISR", 0, kNumeric);
-            tableHeaders();
+            tableHeaders({
+                { 1, "How much of the time of this CPU went to DPCs, the work that interrupts leave for a moment later." },
+                { 2, "How much of the time of this CPU went to ISRs, the first answer to a device." } });
             if (!column)
             {
                 std::vector<uint32_t> all(count);
@@ -430,9 +473,8 @@ private:
     RowOrder order_;
     TableCopy copyRoutines_, copyCpus_;
     int showCpus_ = 0;                          // which of the two tables is shown in a short panel
-    std::unordered_set<uint32_t> presenters_;   // processes with frames
-    uint32_t mainPresenter_ = kNoIndex;
-    bool presentersKnown_ = false;
+    ProgramPicker picker_;
+    std::optional<bool> hasPrograms_;           // whether something besides the desktop drew frames
     std::optional<std::string> revealed_;       // last selected routine that was scrolled into view
 };
 

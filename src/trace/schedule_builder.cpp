@@ -174,6 +174,7 @@ void summarizeThreads(const Schedule& schedule, std::vector<Thread>& threads)
         {
             const Run& run = schedule.runs[index];
             thread.running += run.t1 - run.t0;
+            if (const uint64_t allowed = thread.affinity | thread.lastAffinity) thread.ranOutsideAffinity |= run.cpu >= 64 || !(allowed >> run.cpu & 1);
             bool stayedReady = previous && leftReady(previous->end);
             if (run.wake != kNoIndex || stayedReady)
             {

@@ -7,6 +7,7 @@
 #include "capture/kernel_session.h"
 #include "capture/managed_code.h"
 #include "capture/recording_limit.h"
+#include "capture/services.h"
 #include "capture/session_names.h"
 #include "capture/system_providers.h"
 
@@ -61,6 +62,7 @@ Result<void> recordInventory(const std::filesystem::path& file, const KernelSess
     if (ULONG s = writeEnvironment(session, kernel.describe("snapshot")); s != ERROR_SUCCESS)
         warnings.push_back("The snapshot does not include the PC settings: " + describeWin32(s));
     if (profile != CaptureProfile::Cpu) writeWindows(session);
+    writeServices(session, queryServices());
 
     SessionProperties counters;
     status = controlSession(session, counters, EVENT_TRACE_CONTROL_STOP);

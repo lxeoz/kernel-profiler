@@ -31,6 +31,8 @@ constexpr Word kFrames[] = {
 constexpr Word kCauses[] = {
     { "Thread", "Each of the workers inside a program. Several can work at the same time, each on a CPU, and often one has to wait for another." },
     { "CPU, core", "A CPU here is each of the ones that Windows can use (logical CPUs). A core of the processor can count as two, which then share its strength." },
+    { "Waiting for a thread", "The game could not finish the frame until another of its threads, or another program, was done. That thread did not take the CPU from anybody: both can be running at the same time, each on its own CPU." },
+    { "Losing the CPU", "A thread of the game was ready to work, but Windows gave its CPU to another thread, as a rule because that one has a higher priority or it was its turn. Also called preemption." },
     { "Driver interrupt", "A device asks for attention and its driver stops whatever the CPU was doing. The short answer is called ISR, and the work left for a moment later, DPC." },
     { "CPU slow to wake", "The thread was ready and its CPU had nothing else to do, but took a while to let it in, as a rule because it was saving power. Also called scheduler delay." },
     { "CPUs set aside", "The ones that Windows leaves without work to save power. Its own name for them is parked CPUs." },
@@ -46,6 +48,7 @@ const Word kCertainty[] = {
     { "Conclusive", "The recording explains most of the delay of that frame, and nothing in it gives reason to doubt." },
     { "Unexplained", "Time that was lost and that the recording does not say why. It is never blamed on anybody." },
     { "CPU reading, sample", "Many times per second, the recording looks at what code each CPU is running. The code that is seen more often is the one that takes more time." },
+    { "Self, Total", "Self is the time that the CPUs spent in the code of a function itself. Total also counts the functions that it called, so the same time counts in all those that led to it." },
     { "Call stack", "Which function called which, down to the one that was running." },
     { "Symbols", "The names of the functions of a program. Without them, only their addresses are known." },
     { "Lost events", "What the PC did not have time to write down while recording. What is missing cannot be explained." },

@@ -38,7 +38,7 @@ uint32_t callBehind(const SlowFrame& slow, const FrameCause& cause);
 // "opening level.pak, which took 38.2 ms"
 std::string callTitle(const Trace& trace, uint32_t call);
 
-// What made a slow frame late, in one line: "It waited for the disk: pakchunk12.pak".
+// What made a slow frame late, in one line: "Disk: pakchunk12.pak", "Waited for GameThread".
 std::string mainCauseText(const Trace& trace, const SlowFrame& slow, FrameNamer& namer);
 
 struct Recognition

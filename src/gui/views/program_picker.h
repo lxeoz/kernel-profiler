@@ -37,6 +37,7 @@ public:
     // If there is no game and nothing was chosen, it says so in place of the view and returns true. Judging
     // the frames of whatever program drew the most would be misleading.
     bool drawNoGame(ViewContext& context);
+    bool undecided(const ViewContext& context) const;   // the same, without drawing anything
 
 private:
     void adopt(const ViewContext& context);             // what was chosen in another view

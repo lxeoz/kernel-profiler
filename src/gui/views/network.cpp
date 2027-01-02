@@ -1,4 +1,5 @@
 #include "analysis/network_text.h"
+#include "analysis/process_label.h"
 #include "analysis/system_notes.h"
 #include "gui/views/copy_button.h"
 #include "gui/views/functions_scope.h"
@@ -153,7 +154,16 @@ private:
         setupColumn("UDP packets/s in", 128, kNumeric);
         setupColumn("UDP packets/s out", 135, kNumeric);
         setupColumn("Sent again", 85, kNumeric);
-        tableHeaders();
+        tableHeaders({
+            { FastestIn, "What it received per second, in its busiest second." },
+            { FastestOut, "What it sent per second, in its busiest second." },
+            { TcpIn, "TCP makes sure that everything arrives, as web pages and downloads need." },
+            { TcpOut, "TCP makes sure that everything arrives, as web pages and downloads need." },
+            { UdpIn, "UDP sends without checking that it arrives, as most online games do." },
+            { UdpOut, "UDP sends without checking that it arrives, as most online games do." },
+            { PacketsIn, "On average. Only UDP has packets that can be counted: TCP hands its data over in pieces of any size." },
+            { PacketsOut, "On average. Only UDP has packets that can be counted: TCP hands its data over in pieces of any size." },
+            { Resent, "TCP data that had to be sent once more because it was not known to have arrived." } });
 
         const auto& sorted = order_.sort(programs.size(), data_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const ProgramTraffic &x = programs[a], &y = programs[b];
@@ -190,7 +200,7 @@ private:
         auto size = [](const NetworkAmount& amount) { return amount.bytes ? sizeText(amount.bytes) : std::string(); };
         auto rate = [](double value) { return value > 0 ? rateText(value) : std::string(); };
         auto packets = [&](const NetworkAmount& amount) { return amount.packets && data.seconds > 0 ? perSecond((double)amount.packets / data.seconds) : std::string(); };
-        return { std::format("{} ({})", process.name, process.pid), size(program.received()), size(program.sent()), rate(program.fastestReceived), rate(program.fastestSent),
+        return { processLabelWithPid(process), size(program.received()), size(program.sent()), rate(program.fastestReceived), rate(program.fastestSent),
             size(program.tcpReceived), size(program.tcpSent), size(program.udpReceived), size(program.udpSent), packets(program.udpReceived), packets(program.udpSent), size(program.resent) };
     }
 

@@ -138,6 +138,7 @@ void App::dropTrace()
     copy_ = std::make_unique<CopyWindow>();
     share_ = std::make_unique<ShareWindow>();
     developer_ = std::make_unique<DeveloperWindow>();
+    slowFrames_ = std::make_unique<SlowFrameKeys>();
     document_.reset();
     selection_ = SelectionHistory();
     setAside_.clear();
@@ -435,7 +436,7 @@ bool App::settled() const
     if (recording != Recorder::Stage::Idle && recording != Recorder::Stage::Recording) return false;
     if (coveredUntil_ || action_ != Action::None || !pendingOpen_.empty() || !library_.settled() || !sessions_.settled() || !symbolStorage_.settled()) return false;
     if (later_ || std::ranges::any_of(views_, [](const OpenView& v) { return !v.view->settled(); })) return false;
-    return quick_->settled() && report_->settled() && export_->settled() && copy_->settled() && developer_->settled() && share_->settled() && (!document_ || document_->settled());
+    return quick_->settled() && report_->settled() && export_->settled() && copy_->settled() && developer_->settled() && share_->settled() && slowFrames_->settled() && (!document_ || document_->settled());
 }
 
 bool App::failed() const { return document_ && document_->stage() == LoadStage::Failed; }
@@ -805,6 +806,7 @@ void App::drawViews()
         return central ? central->ID : 0;
     };
     ViewContext context(*document_, selection_, services_);
+    slowFrames_->update(context);
     bool any = false;
     for (OpenView& v : views_)
     {

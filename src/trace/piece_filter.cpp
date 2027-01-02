@@ -6,6 +6,8 @@
 #include "trace/kernel_events.h"
 #include "trace/managed_code.h"
 #include "trace/payload_reader.h"
+#include "trace/focus_events.h"
+#include "trace/priority_events.h"
 
 #include <algorithm>
 #include <cstring>
@@ -25,7 +27,7 @@ constexpr double kLogSeconds = 5;
 constexpr uint16_t kOpen = 64, kList = 72;
 // Where each event has its text.
 constexpr size_t kOpenPath = 8 + 8 + 4 + 3 * 4, kListText = 3 * 8 + 4 * 4;
-constexpr size_t kThreadName = 2 * 4 + 7 * 8 + 4 + 4, kImagePath = 8 + 8 + 4 * 4 + 8 + 16;
+constexpr size_t kThreadName = 2 * 4 + 7 * 8 + 4 + 4, kImagePath = 8 + 8 + 4 * 4 + 8 + 16, kTaskName = 4 + 3;
 
 template <class T> void put(std::span<uint8_t> bytes, size_t offset, T value) { memcpy(bytes.data() + offset, &value, sizeof(value)); }
 
@@ -62,7 +64,7 @@ void Mentions::onEvent(const RawEvent& event)
     }
     if (kind == EventKind::Thread)
     {
-        if (const auto thread = decodeThread(event.data); thread && program(thread->pid)) threads_.insert(thread->tid);
+        if (const auto thread = decodeThread(event.data, event.version); thread && program(thread->pid)) threads_.insert(thread->tid);
         return;
     }
     if (event.time < t0_ || event.time > t1_) return;
@@ -125,6 +127,7 @@ const Copier::Wanted Copier::kWanted[] = {
     { source::DxgKrnl, { 432 }, When::Log },
     { source::DxgKrnl, { 166, 501, 168, 171, 172, 215, 184, 116, 259, 386, 252, 266, 17, 273, 382, 178, 244, 180, 175, 177, 450, 451, 297, 300, 338, 339 }, When::Lead },
     { source::Win32k, { 201, 301 }, When::Lead },
+    { source::Win32k, { kFocusChangeId }, When::Stretch },
     { source::DwmCore, { 15, 196, 64, 69, 70, 101 }, When::Lead },
     { source::Dxgi, { 42, 43, 55, 56 }, When::Lead },
     { source::D3D9, { 1, 2 }, When::Lead },
@@ -139,7 +142,9 @@ const Copier::Wanted Copier::kWanted[] = {
     { source::OwnGraphics, { 1 }, When::Always },
     { source::OwnGpu, { 1 }, When::Log },
     { source::OwnMarks, { 1 }, When::Stretch },
-    { source::OwnEnvironment, { 1, 2 }, When::Always },
+    { source::KernelProcess, { kPriorityChangeId }, When::Stretch },
+    { source::Multimedia, { kMultimediaJoinId, kMultimediaLeaveId }, When::Always },        // a thread that had joined is still in
+    { source::OwnEnvironment, { 1, 2, 3 }, When::Always },
     { source::OwnNetwork, { 1 }, When::Always },        // these two tell about the time before them: batch() cuts them to the stretch
     { source::OwnInput, { 1 }, When::Always },
     { source::DotNet, { 143, 144 }, When::Always },
@@ -228,6 +233,19 @@ std::span<const uint8_t> Copier::takeOther(const RawEvent& event)
         return schema.contains("PCLStatsEvent") || schema.contains("ReflexStatsEvent") ? event.bytes : std::span<uint8_t>();
     }
     if (isEnvironmentEvent(event.provider, event.id)) return environment(event);
+    if (isServicesEvent(event.provider, event.id)) return services(event);
+    if (event.provider == source::KernelProcess)
+    {
+        const auto change = decodePriorityChange(event.data);
+        return !change ? bad() : mentions_.program(change->pid) ? event.bytes : std::span<uint8_t>();
+    }
+    if (event.provider == source::Multimedia) return multimedia(event);
+    if (event.provider == source::Win32k && event.id == kFocusChangeId)
+    {
+        // When the user goes from one program to another is nobody else's business, unless one of them is the game.
+        const auto change = decodeFocusChange(event.data, event.time);
+        return !change ? bad() : (change->before && mentions_.program(change->before)) || (change->now && mentions_.program(change->now)) ? event.bytes : std::span<uint8_t>();
+    }
     if (event.provider == source::OwnNetwork || event.provider == source::OwnInput) return batch(event);
     if (event.provider == source::DotNet || event.provider == source::DotNetRundown) return managed(event);
     return event.bytes;
@@ -294,6 +312,29 @@ std::span<const uint8_t> Copier::environment(const RawEvent& event)
     }
     const std::string back = narrow(text);
     return resized(event, { reinterpret_cast<const uint8_t*>(back.data()), back.size() });
+}
+
+// Only the lines of the programs that are kept: the rest would say what else the PC has installed.
+std::span<const uint8_t> Copier::services(const RawEvent& event)
+{
+    std::string kept;
+    for (const ServiceEntry& service : decodeServices(event.data))
+    {
+        if (!mentions_.program(service.pid)) continue;
+        std::wstring name = widen(service.name);
+        texts_.cover(name);
+        kept += std::to_string(service.pid) + " " + narrow(name) + "\n";
+    }
+    if (kept.empty()) return {};
+    return resized(event, { reinterpret_cast<const uint8_t*>(kept.data()), kept.size() });
+}
+
+std::span<const uint8_t> Copier::multimedia(const RawEvent& event)
+{
+    const auto joined = event.id == kMultimediaJoinId ? decodeMultimediaJoin(event.data) : decodeMultimediaLeave(event.data);
+    if (!joined) return bad();
+    if (!mentions_.thread(joined->tid)) return {};
+    return event.id == kMultimediaJoinId ? wideAt(event, kTaskName, [&](std::wstring& task) { texts_.cover(task); }) : event.bytes;
 }
 
 // The batches of the network and of the input have the same layout: from when, until when, how many events were lost, how many

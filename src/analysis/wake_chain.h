@@ -64,8 +64,10 @@ struct ChainSegment
     uint32_t memoryWait = kNoIndex; // VideoMemory: index in Graphics::memoryWaits
     uint32_t frame = kNoIndex;      // in Graphics::frames: the one being shown when the thread woke
     bool yielded = false;           // Ready: the thread gave up the CPU itself
-    int64_t idleElsewhere = 0;      // Ready: the longest that another CPU was idle meanwhile. The thread may not have
-                                    // been allowed to use it: affinity is not known
+    bool affinityKnown = false;     // Ready: see allowedCpus. If not, idleElsewhere counts any CPU, and the thread may not
+                                    // have been allowed to use it
+    int64_t idleElsewhere = 0;      // Ready: the longest that another CPU that it may use was idle meanwhile
+    int64_t idleForbidden = 0;      // Ready: the same of the CPUs that its affinity does not allow
 };
 
 struct WakeChain
@@ -82,7 +84,9 @@ bool isKernel(const Module& module);
 
 struct WakeChainOptions
 {
-    uint32_t maxDepth = 16;
+    // No thread can appear twice in the same chain, so this only protects the stack of the program, which each step takes a
+    // little of. Large games have chains of many workers that wait for each other.
+    uint32_t maxDepth = 64;
     // How long the end of a disk or GPU operation can take to reach the interrupt that serves it.
     int64_t matchMicroseconds = 300;
 };

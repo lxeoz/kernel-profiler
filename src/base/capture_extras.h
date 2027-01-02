@@ -11,7 +11,7 @@ struct CaptureExtras
     bool network = true;        // how much traffic each program has
     bool files = true;          // every call to the file system, even those that never reach a disk
     bool input = true;          // when the mouse moved and when a program noticed. Never the keyboard
-    bool waits = true;          // the stack of each context switch, which tells in which function a thread waited. Most of the cost of a recording
+    bool waits = true;          // the stack of each context switch, which tells in which function a thread waited. It takes a good part of the CPU time of a recording
     bool allocations = false;   // memory requests with their stack. Some programs make thousands per second
 
     bool operator==(const CaptureExtras&) const = default;

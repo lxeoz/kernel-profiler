@@ -3,11 +3,14 @@
 #include "analysis/cause_kind.h"
 #include "analysis/culprit_names.h"
 #include "analysis/diagnosis_text.h"
+#include "analysis/extra_work.h"
 #include "analysis/function_costs.h"
+#include "analysis/game_steps.h"
 #include "analysis/gpu_clock.h"
 #include "analysis/gpu_tasks.h"
 #include "analysis/known_software.h"
 #include "analysis/pipeline_use.h"
+#include "analysis/process_label.h"
 #include "analysis/program_choice.h"
 #include "analysis/system_notes.h"
 #include "base/text.h"
@@ -44,25 +47,36 @@ struct Theme
     std::string recognized;                     // what kind of work the largest total was
     bool cached = false;                        // in the largest total, the shaders were already compiled
 
-    int64_t excess = 0, worst = 0;              // in slow frames: all of it, and the most in one
+    int64_t excess = 0, worst = 0;              // in slow frames: all that they lost to it, and the most in one
+    int64_t extra = 0, worstExtra = 0;          // the same as it was measured, before lostTo made it fit in what each frame lost
+    int64_t followed = 0;                       // the part of excess that was only waiting for the next refresh or the next turn of a limiter
     const SlowFrame* example = nullptr;         // the worst one that it is the main cause of or, without any, that it is in
+    bool froze = false;                         // it took most of a frame that lost enough to be seen as a jump
     bool exampleLed = false;                    // whether it is the main cause of the example
     std::vector<uint32_t> frames;               // the ones that it made late, in Graphics::frames
-    uint32_t led = 0, sure = 0;                 // frames that it is the main cause of, and how many of them are conclusive
+    uint32_t sure = 0;                          // of `led`, how many are conclusive
+    std::vector<const SlowFrame*> led;          // the ones that it is the main cause of
     int64_t toldElsewhere = 0;                  // part of steady that is too little of a slow frame or belongs to another theme
     std::vector<uint32_t> samples;              // CPU samples taken meanwhile
 
     // What it takes from all the frames, without the time that made some of them slow.
-    int64_t steadyTicks() const { int64_t sum = -excess - toldElsewhere; for (const PathLoss* loss : steady) sum += loss->total; return std::max<int64_t>(sum, 0); }
+    int64_t steadyTicks() const { int64_t sum = -extra - toldElsewhere; for (const PathLoss* loss : steady) sum += loss->total; return std::max<int64_t>(sum, 0); }
     uint32_t process() const { return !totals.empty() ? totals[0]->process : !steady.empty() ? steady[0]->process : kNoIndex; }
     uint32_t thread() const { return !totals.empty() ? totals[0]->thread : !steady.empty() ? steady[0]->thread : kNoIndex; }
+    std::vector<ThreadShare> threads() const
+    {
+        std::vector<ThreadShare> all;
+        for (const CauseTotal* total : totals) all.append_range(total->threads);
+        std::ranges::stable_sort(all, std::ranges::greater{}, &ThreadShare::ticks);
+        return all;
+    }
     Frame routine() const { return !totals.empty() ? totals[0]->routine : !steady.empty() ? steady[0]->routine : 0; }
 };
 
 class Causes
 {
 public:
-    explicit Causes(const FindingInput& in) : in_(in), trace_(in.trace), blame_(in.study.frames()), home_(in.study.process), reader_(in.trace, in.namer)
+    explicit Causes(const FindingInput& in) : in_(in), trace_(in.trace), blame_(in.study.frames()), home_(in.study.process), reader_(in.trace, in.namer), lost_(timeLost(blame_))
     {
         gather();
         count();
@@ -107,7 +121,7 @@ private:
             const SlowFrame& slow = blame_.slow[i];
             if (told.contains(mains_[i])) continue;
             rest.frames.push_back(slow.window.frame);
-            rest.excess += slow.excess;
+            rest.excess += std::max<int64_t>(slow.excess, 0);
             if (mains_[i]) led[mains_[i]] += slow.excess;
             if (!rest.worst || slow.excess > rest.worst->excess) rest.worst = &slow;
         }
@@ -144,15 +158,19 @@ private:
 
     void count()
     {
+        struct Part { int64_t lost = 0, extra = 0; };
         for (const SlowFrame& slow : blame_.slow)
         {
-            lost_ += slow.excess;
-            std::map<Theme*, int64_t> here;
+            std::map<Theme*, Part> here;
+            int64_t own = std::max<int64_t>(slow.unexplained.excess, 0), consequence = 0;
+            for (const FrameCause& cause : slow.causes) (cause.induced ? consequence : own) += cause.excess;
             for (const FrameCause& cause : slow.causes)
             {
                 const auto found = byCause_.find(idOf(cause));
                 if (cause.induced || found == byCause_.end()) continue;
-                here[found->second] += cause.excess;
+                Part& part = here[found->second];
+                part.lost += lostTo(slow, cause);
+                part.extra += cause.excess;
                 // The losses of all the frames are not told apart by what the code was doing, so the same wait can also be
                 // counted in another theme.
                 const FindingKind kind = steadyKind(cause.category, cause.process, cause.thread);
@@ -164,22 +182,27 @@ private:
             if (!slow.causes.empty() && slow.category != CauseCategory::Unknown)
                 if (const auto found = byCause_.find(idOf(slow.causes[0])); found != byCause_.end()) main = found->second;
             mains_.push_back(main);
-            for (const auto& [theme, excess] : here)
+            for (const auto& [theme, part] : here)
             {
+                const int64_t excess = part.lost;
                 const bool leads = theme == main;
                 // A longer frame has a little more of everything, and the graphics card takes longer with the work of the
                 // game when it is also working for another program.
                 const bool shared = theme->kind == FindingKind::GpuWork && main && main->kind == FindingKind::GpuShared;
-                if (!leads && (shared || (double)excess < kPartOfFrame * (double)slow.excess)) { theme->toldElsewhere += excess; continue; }
+                if (!leads && (shared || (double)excess < kPartOfFrame * (double)slow.excess)) { theme->toldElsewhere += part.extra; continue; }
                 theme->excess += excess;
+                theme->extra += part.extra;
+                theme->followed += (int64_t)((double)excess * (double)consequence / (double)std::max<int64_t>(own + consequence, 1));
                 theme->frames.push_back(slow.window.frame);
-                theme->led += leads;
+                if (leads) theme->led.push_back(&slow);
+                theme->froze |= excess * 2 > slow.excess && trace_.ms(slow.excess) >= kFreezeMs;
                 theme->sure += leads && slow.conclusive();
                 if (std::tuple(leads, excess) > std::tuple(theme->exampleLed, theme->worst))
                 {
                     theme->example = &slow;
                     theme->exampleLed = leads;
                     theme->worst = excess;
+                    theme->worstExtra = part.extra;
                 }
             }
         }
@@ -192,7 +215,7 @@ private:
         // A capture saved automatically because of a slow frame only has a few seconds around it, and that frame always matters.
         constexpr double kSnapshotMs = 10'000, kNoticedMs = 15;
         if (in_.measuredMs() < kSnapshotMs && theme.excess * 2 > lost_ && trace_.ms(theme.worst) >= kNoticedMs) return true;
-        return (ms >= kLostShare * in_.measuredMs() && theme.frames.size() >= kFewFrames) || trace_.ms(theme.worst) >= kFreezeMs;
+        return (ms >= kLostShare * in_.measuredMs() && theme.frames.size() >= kFewFrames) || theme.froze || trace_.ms(theme.worst) >= kFreezeMs;
     }
 
     bool isSteady(const Theme& theme) const
@@ -215,7 +238,7 @@ private:
         finding.harm = slowMs + kSpreadWeight * steadyMs;
         finding.key = theme.key;
         finding.frames = (uint32_t)theme.frames.size();
-        finding.leading = theme.led;
+        finding.leading = (uint32_t)theme.led.size();
         finding.slowFrames = theme.frames;
         for (const CauseTotal* total : theme.totals) finding.causes.push_back(idOf(*total));
         if (!theme.totals.empty()) finding.cause = causeGroup(theme.totals[0]->category, theme.totals[0]->what);
@@ -226,7 +249,9 @@ private:
         addCost(finding, theme, slow, steady);
         addEvidence(finding, theme, slow, steady);
         addConfidence(finding, theme, slow);
+        const std::string grown = std::move(finding.show.function);
         finding.show = placeOf(theme, slow);
+        if (!grown.empty()) finding.show.function = grown;
         for (const CauseTotal* total : theme.totals) addProcess(finding, total->process);
         for (const PathLoss* loss : theme.steady) addProcess(finding, loss->process);
         return finding;
@@ -275,9 +300,11 @@ private:
         case FindingKind::OwnThread:
         {
             const SegmentKind what = theme.totals.empty() ? SegmentKind::Running : theme.totals[0]->what;
-            const bool several = theme.totals.size() > 1 || (!theme.totals.empty() && severalThreads(blame_, *theme.totals[0]));
-            finding.title = std::format("The game waited for {}{}, which was {}", several ? "threads of its own, mostly " : "its own ", threadName(theme.thread()),
-                what == SegmentKind::Timer ? "asleep" : what == SegmentKind::Ready ? "waiting in a loop" : "busy");
+            const ThreadSplit split = splitByThread(trace_, theme.threads());
+            // None of them is named here unless it took more than half: the evidence tells what each one took.
+            const std::string who = !split.several ? "its own " + threadName(theme.thread()) : split.mostly ? "threads of its own, mostly " + split.top : std::string("several threads of its own");
+            finding.title = std::format("The game waited for {}, which {} {}", who, split.several ? "were" : "was",
+                what == SegmentKind::Timer ? "asleep" : what == SegmentKind::Ready ? "waiting in a loop" : "still working");
             break;
         }
         case FindingKind::OtherProgram:
@@ -400,11 +427,9 @@ private:
     {
         if (slow)
         {
-            // A cause can take more time than its frame lost, if the rest of the frame was faster than usual.
-            const int64_t lost = std::min(theme.excess, lost_);
-            finding.lost = timeText(trace_, lost);
-            finding.share = lost_ > 0 ? (double)lost / (double)lost_ : 0;
-            finding.cost = std::format("{} lost in {}: {} of all that was lost to slow frames.", finding.lost, countText(theme.frames.size(), "slow frame", "slow frames"), shareText((double)lost, (double)lost_));
+            finding.lost = timeText(trace_, theme.excess);
+            finding.share = lost_ > 0 ? (double)theme.excess / (double)lost_ : 0;
+            finding.cost = std::format("{} lost in {}: {} of all that was lost to slow frames.", finding.lost, countText(theme.frames.size(), "slow frame", "slow frames"), shareText((double)theme.excess, (double)lost_));
         }
         if (!steady) return;
         const FramePath& path = in_.study.path;
@@ -421,13 +446,17 @@ private:
             const double at = trace_.ms(theme.example->window.t0 - trace_.start) / 1000;
             // The story of a frame tells its main cause, which may be another one.
             finding.evidence.push_back(theme.exampleLed ? std::format("The worst, at {:.2f} s of the capture, took {}. {}", at, story.headline, story.summary)
-                : std::format("Where it took the most, at {:.2f} s of the capture, it was {} of a frame that took {}. The main cause of that one was another.", at, timeText(trace_, theme.worst), story.headline));
+                : std::format("Where it took the most, at {:.2f} s of the capture, it was {} of a frame that took {}. The main cause of that one was another.", at, timeText(trace_, theme.worstExtra), story.headline));
         }
+        if (slow) addThreads(finding, theme);
+        if (slow && theme.followed * 20 > theme.excess)
+            finding.evidence.push_back(std::format("{} of that time was only the wait for the next refresh of the screen or the next turn of a frame limiter, because the frame was already late.", timeText(trace_, theme.followed)));
         if (slow && theme.example && theme.exampleLed && !theme.example->causes.empty())
             if (const uint32_t call = callBehind(*theme.example, theme.example->causes[0]); call != kNoIndex && theme.example->causes[0].category != CauseCategory::Disk)
                 finding.evidence.push_back(std::format("The game was {}. What can hold that up without using the disk is an antivirus that looks at the file first, or another program that has it.", callTitle(trace_, call)));
         if (!theme.recognized.empty()) finding.evidence.push_back(theme.recognized);
-        else if (slow) addFunction(finding, theme);
+        else if (slow && !addExtraWork(finding, theme)) addFunction(finding, theme);
+        if (slow) addGameParts(finding, theme);
         if (slow && !theme.totals.empty())
         {
             if (const std::string rhythm = rhythmText(trace_, theme.totals[0]->period); !rhythm.empty())
@@ -458,6 +487,48 @@ private:
         }
     }
 
+    // Only where the thread says who it was: of other programs, all of them are of the same one.
+    void addThreads(Finding& finding, const Theme& theme) const
+    {
+        const bool byThread = theme.kind == FindingKind::OwnThread || theme.kind == FindingKind::OwnThreadsCpu || theme.kind == FindingKind::OtherProgram || theme.kind == FindingKind::BackgroundCpu;
+        if (!byThread || std::ranges::any_of(theme.totals, [&](const CauseTotal* total) { return total->process != theme.process(); })) return;
+        if (const ThreadSplit split = splitByThread(trace_, theme.threads()); !split.text.empty())
+            finding.evidence.push_back(std::format("By thread{}: {}.", theme.process() == home_ ? "" : " of " + otherProcess(trace_, home_, theme.process()), split.text));
+    }
+
+    // What the game did in the frames that it made late and not in the normal ones. Only of the game: what grew in the work of another
+    // program is for who made it. Returns whether it is known.
+    bool addExtraWork(Finding& finding, const Theme& theme) const
+    {
+        std::vector<WorkOwner> owners;
+        for (const CauseTotal* total : theme.totals)
+            if (total->what == SegmentKind::Running && total->process == home_ && (total->category == CauseCategory::OwnCpu || total->category == CauseCategory::OtherThread)
+                && !std::ranges::contains(owners, WorkOwner{ total->category, home_ })) owners.push_back({ total->category, home_ });
+        if (owners.empty() || theme.led.empty()) return false;
+        const std::string slower = slowerProcessorText(trace_, blame_, theme.led, theme.thread());
+        if (!slower.empty()) finding.evidence.push_back(slower);
+        const ExtraWork work = findExtraWork(trace_, blame_, theme.led, owners, in_.namer);
+        const std::string frames = theme.led.size() == 1 ? std::string(theme.frames.size() == 1 ? "In that frame" : "In the frame where it is the main cause")
+            : theme.led.size() == theme.frames.size() ? std::string("In these frames") : std::format("In the {} frames where it is the main cause", theme.led.size());
+        if (std::string text = extraWorkText(work, frames); !text.empty())
+        {
+            finding.evidence.push_back(std::move(text));
+            if (!work.grown[0].module) finding.show.function = work.grown[0].name;
+            return true;
+        }
+        if (work.fewSamples) finding.evidence.emplace_back("There are too few CPU samples in these frames to tell which part of that work grew.");
+        return work.fewSamples;
+    }
+
+    // What the game itself says of all those frames, if it is about its own work.
+    void addGameParts(Finding& finding, const Theme& theme) const
+    {
+        if (theme.kind != FindingKind::OwnWork && theme.kind != FindingKind::OwnThread) return;
+        std::vector<uint32_t> led;
+        for (const SlowFrame* slow : theme.led) led.push_back(slow->window.frame);
+        if (std::string text = gamePartsText(trace_, home_, led); !text.empty()) finding.evidence.push_back(std::move(text));
+    }
+
     void addFunction(Finding& finding, const Theme& theme) const
     {
         constexpr uint32_t kEnough = 5;
@@ -471,9 +542,9 @@ private:
     {
         std::set<uint32_t> same;
         int64_t running = 0;
-        const std::string& name = trace_.processes[theme.process()].name;
+        const std::string name = processLabel(trace_.processes[theme.process()]);
         for (const ProcessUsage& usage : in_.usage.processes)
-            if (equalsNoCase(trace_.processes[usage.process].name, name)) same.insert(usage.process), running += usage.running;
+            if (equalsNoCase(processLabel(trace_.processes[usage.process]), name)) same.insert(usage.process), running += usage.running;
         if (!in_.usage.capacity) return;
         finding.evidence.push_back(std::format("{} used {} of the CPU of the PC while recording{}.", name, shareText((double)running, (double)in_.usage.capacity),
             same.size() > 1 ? std::format(", in {} processes", same.size()) : ""));
@@ -549,15 +620,16 @@ private:
         finding.confidence = Confidence::High;
         if (slow)
         {
-            finding.confidence = confidenceOf(theme.sure, theme.led);
-            if (!theme.led) finding.doubt = "It is not the main cause of any of them: it only adds to others.";
-            else if (theme.led * 2 < theme.frames.size())
+            const auto led = (uint32_t)theme.led.size();
+            finding.confidence = confidenceOf(theme.sure, led);
+            if (!led) finding.doubt = "It is not the main cause of any of them: it only adds to others.";
+            else if (led * 2 < theme.frames.size())
             {
                 finding.confidence = std::min(finding.confidence, Confidence::Medium);
-                finding.doubt = std::format("It is the main cause of {} of them: in the rest it only adds to others.", theme.led);
+                finding.doubt = std::format("It is the main cause of {} of them: in the rest it only adds to others.", led);
             }
-            else if (theme.sure < theme.led)
-                finding.doubt = std::format("In {} of the {} where it is the main cause the diagnosis is not conclusive{}.", theme.led - theme.sure, countText(theme.led, "frame", "frames"),
+            else if (theme.sure < led)
+                finding.doubt = std::format("In {} of the {} where it is the main cause the diagnosis is not conclusive{}.", led - theme.sure, countText(led, "frame", "frames"),
                     theme.example && theme.example->doubts ? ": " + doubtsText(theme.example->doubts) : "");
         }
         if (blame_.display.rhythmDiffers)
@@ -601,7 +673,7 @@ private:
     {
         const std::string key(findingKey(kind));
         return { .kind = kind, .key = key, .tone = FindingTone::Hurts, .lostMs = trace_.ms(lost), .harm = trace_.ms(lost),
-            .share = lost_ > 0 ? std::min((double)lost / (double)lost_, 1.0) : 0, .frames = (uint32_t)frames.size(), .slowFrames = frames,
+            .share = lost_ > 0 ? (double)lost / (double)lost_ : 0, .frames = (uint32_t)frames.size(), .slowFrames = frames,
             .show = { .place = EvidencePlace::Stutters, .process = home_, .frame = worst.window.frame, .t0 = worst.window.t0, .t1 = worst.window.t1, .finding = key } };
     }
 
@@ -610,7 +682,7 @@ private:
     {
         std::vector<uint32_t> frames;
         for (const SlowFrame& slow : blame_.slow)
-            if (slow.category == CauseCategory::Unknown || (double)slow.unexplained.excess >= kPartOfFrame * (double)slow.excess) frames.push_back(slow.window.frame);
+            if (slow.category == CauseCategory::Unknown || (double)lostTo(slow, slow.unexplained) >= kPartOfFrame * (double)slow.excess) frames.push_back(slow.window.frame);
         return frames;
     }
 
@@ -625,13 +697,15 @@ private:
         finding.causes = { CauseId{} };
         finding.cause = CauseGroup::Unknown;
         finding.confidence = Confidence::Low;
-        finding.title = std::format("{} the capture does not explain", countText(frames.size(), "slow frame", "slow frames"));
-        finding.lost = timeText(trace_, std::min(blame_.unexplained, lost_));
-        finding.cost = std::format("{} lost without a known reason, {} of all that was lost to slow frames.", finding.lost, shareText((double)std::min(blame_.unexplained, lost_), (double)lost_));
+        // Part of some of them can be explained.
+        const bool whole = std::ranges::all_of(blame_.slow, [&](const SlowFrame& slow) { return !std::ranges::contains(frames, slow.window.frame) || isMostlyUnexplained(slow); });
+        finding.title = std::format("{} the capture does not {}explain", countText(frames.size(), "slow frame", "slow frames"), whole ? "" : "fully ");
+        finding.lost = timeText(trace_, blame_.unexplained);
+        finding.cost = std::format("{} lost without a known reason, {} of all that was lost to slow frames.", finding.lost, shareText((double)blame_.unexplained, (double)lost_));
         if (const std::string rhythm = rhythmText(trace_, blame_.period); !rhythm.empty())
             finding.evidence.push_back(std::format("They come back {}, so something is doing it on a schedule.", rhythm));
-        else if (trace_.schedule.runs.empty())
-            finding.evidence.emplace_back("What the threads were doing was not recorded. Record with \"Everything\" to find out.");
+        if (trace_.schedule.runs.empty()) finding.evidence.emplace_back("What the threads were doing was not recorded. Record with \"Everything\" to find out.");
+        else if (std::string reason = unexplainedReason(trace_, blame_.slow); !reason.empty()) finding.evidence.push_back(std::move(reason));
         return finding;
     }
 
@@ -640,8 +714,8 @@ private:
         Finding finding = whole(FindingKind::ManyCauses, *rest.worst, rest.excess, rest.frames);
         finding.confidence = Confidence::Medium;
         finding.title = std::format("{}, and no single culprit", told.empty() ? countText(rest.frames.size(), "slow frame", "slow frames") : countText(rest.frames.size(), "other slow frame", "other slow frames"));
-        finding.lost = timeText(trace_, std::min(rest.excess, lost_));
-        finding.cost = std::format("{} lost, {} of all that was lost to slow frames.", finding.lost, shareText((double)std::min(rest.excess, lost_), (double)lost_));
+        finding.lost = timeText(trace_, rest.excess);
+        finding.cost = std::format("{} lost, {} of all that was lost to slow frames.", finding.lost, shareText((double)rest.excess, (double)lost_));
         std::string causes;
         constexpr size_t kNamed = 3;
         size_t named = 0;
@@ -652,7 +726,9 @@ private:
             if (named == kNamed) continue;
             // "GPU" alone does not say which program the work was for.
             const bool whose = total.process < trace_.processes.size() && (total.process != home_ || total.category == CauseCategory::Gpu);
-            causes += std::format("{}{}{} ({})", named ? ", " : "", causeTitle(total.category, total.what), whose ? ": " + trace_.processes[total.process].name : "", timeText(trace_, total.excess));
+            const Presenter presenter = presenterOf(trace_, blame_.slow[0]);
+            const std::string who = whose ? processLabel(trace_.processes[total.process]) : culpritShortText(trace_, presenter, asCause(total), in_.namer);
+            causes += std::format("{}{} ({})", named ? ", " : "", causeLabel(total.category, causeTitle(asCause(total), presenter), who), timeText(trace_, total.excess));
             ++named;
         }
         if (!causes.empty()) finding.evidence.push_back("What took most: " + causes + ".");
@@ -667,7 +743,7 @@ private:
     std::map<std::pair<FindingKind, std::string>, Theme> themes_;
     std::map<CauseId, Theme*> byCause_;
     std::vector<const Theme*> mains_;           // the main cause of each slow frame; nullptr if it is not known
-    int64_t lost_ = 0;                          // to all the slow frames
+    int64_t lost_;                              // to all the slow frames
 };
 }
 

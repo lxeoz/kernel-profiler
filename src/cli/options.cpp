@@ -59,7 +59,7 @@ const char* usageText()
   kprof report <trace.etl> [options]  CPU, DPC and ISR report on an existing trace
   kprof frames <trace.etl> [options]  figures of the frames and why each slow one was late
   kprof files  <trace.etl> [options]  which files the disks were busy with, and which took long to open or read
-  kprof events <trace.etl> [options]  the moments that you marked, and which programs opened and closed
+  kprof events <trace.etl> [options]  the moments that you marked, which programs opened and closed, and the priorities set in the game
   kprof network <trace.etl> [options] how much each program sent and received
   kprof memory <trace.etl> [options]  memory and video memory of each program, who asked for it, and speed of the
                                       processor and the graphics card
@@ -74,11 +74,14 @@ const char* usageText()
                                       grouped by cause (default: the latest one of the window)
   kprof counters                      which hardware counters this PC offers
   kprof stop                          end a recording that went on because kprof was killed, and put the sampling back
+  kprof --version                     which version of Kernel Profiler this is
 
 Recording (requires administrator):
   -d <seconds>    duration (default 10, unlimited in watch; 0 = until Ctrl+C)
   -r <hz>         samples per second and CPU, 100 to 8000 (default 1000)
-  -o <file>       output trace (default kprof.etl; watch adds a number: kprof-001.etl...)
+  -o <file>       output trace (default kprof.etl; watch adds a number: kprof-001.etl...). It never replaces a file:
+                  without -o, run and record add a number too if there is already a kprof.etl
+  --replace       in run and record, replace the output trace if it exists
   --profile <p>   diagnose: everything, to find the cause of stutters (default)
                   light: no context switch stacks; it disturbs the game less
                   cpu: only CPU, DPCs and ISRs; no frames, GPU or disk
@@ -91,7 +94,7 @@ Recording (requires administrator):
                   latency. Only diagnose does, and it never records anything of the keyboard
   --no-file-calls do not record each call to the file system, only what reaches a disk
   --no-waits      do not record in which function each thread waited, only who woke it up. The causes of the slow
-                  frames stay the same, and it disturbs the game far less
+                  frames stay the same, and it takes less CPU time from the game
   --allocations   with diagnose, record also who asks for memory. Some programs do it so often that it slows them
   --memory <MB>   in watch, memory for the latest data, 32 to 4096 (default 256)
   --auto <ms>     in watch, also save by itself when a frame of the game takes longer than this and
@@ -145,7 +148,7 @@ else stopped it.
 namespace
 {
 constexpr std::pair<std::wstring_view, Command> kCommands[] = {
-    { L"-h", Command::Help }, { L"--help", Command::Help }, { L"help", Command::Help },
+    { L"-h", Command::Help }, { L"--help", Command::Help }, { L"help", Command::Help }, { L"--version", Command::Version },
     { L"run", Command::Run }, { L"record", Command::Record }, { L"watch", Command::Watch }, { L"report", Command::Report },
     { L"summary", Command::Summary }, { L"html", Command::Html }, { L"frames", Command::Frames }, { L"files", Command::Files }, { L"events", Command::Events }, { L"network", Command::Network }, { L"memory", Command::Memory }, { L"code", Command::Code }, { L"export", Command::Export }, { L"diff", Command::Diff }, { L"pack", Command::Pack }, { L"session", Command::Session },
     { L"counters", Command::Counters }, { L"stop", Command::Stop },
@@ -166,6 +169,7 @@ bool accepts(Command command, std::wstring_view option)
     auto any = [&](std::initializer_list<Command> commands) { return std::ranges::contains(commands, command); };
     if (option == L"-d" || option == L"-r" || option == L"--profile" || option == L"--stop-event" || option == L"--mark-event" || option == L"--counters") return any({ Run, Record, Watch });
     if (extraOf(option)) return any({ Run, Record, Watch });
+    if (option == L"--replace") return any({ Run, Record });
     if (option == L"--memory" || option == L"--snapshot-event" || option == L"--auto" || option == L"--max") return any({ Watch });
     if (option == L"--pipe" || option == L"--folder" || option == L"--proof") return any({ Serve });
     if (option == L"-o") return any({ Run, Record, Watch, Export, Diff, Html, Pack });
@@ -226,6 +230,7 @@ Result<Options> parseOptions(std::span<const wchar_t* const> args)
         if (option == L"--offline") { o.offline = true; continue; }
         if (option == L"--packed-names") { o.onlyPacked = true; continue; }
         if (option == L"--paths") { o.paths = true; continue; }
+        if (option == L"--replace") { o.replace = true; continue; }
         if (const CaptureExtra* extra = extraOf(option)) { o.extras.*extra->on = !(CaptureExtras().*extra->on); continue; }
         if (option == L"--local") { o.localTraffic = true; continue; }
         if (option == L"--all") { o.wholeFunction = true; continue; }
@@ -265,6 +270,7 @@ Result<Options> parseOptions(std::span<const wchar_t* const> args)
         if (option == L"--folder") { o.folder = value; continue; }
         if (option == L"--csv") { o.output = value; continue; }
         if (option == L"-o" && o.command == Command::Diff) { o.stacks = value; continue; }
+        if (option == L"-o") o.namesTrace = o.command == Command::Run || o.command == Command::Record;
         if (option == L"-o") { (o.command == Command::Export || o.command == Command::Html || o.command == Command::Pack ? o.output : o.trace) = value; continue; }
         if (option == L"-f") { o.function = narrow(value); continue; }
         if (option == L"--symbols-path" || option == L"--source")

@@ -20,6 +20,7 @@ struct FrameBlameOptions
     uint32_t medianFrames = 31;
     uint32_t minNeighbours = 8;         // with fewer frames around it, a frame is not judged
     double pauseMs = 2000;              // a frame this long is not a stutter but a loading screen, a menu or a hidden window
+    double mostAway = 0.5;              // share of its time that the game was not in front; above it, those frames are judged like the others
     uint32_t referenceFrames = 16;      // normal frames to compare with
     double maxUnexplained = 0.25;       // share of the excess; above it, the result is not conclusive
     WakeChainOptions chain;
@@ -27,8 +28,11 @@ struct FrameBlameOptions
 };
 
 // Idle: a program that only draws when something changes had nothing to draw.
-enum class FrameVerdict : uint8_t { Normal, Slow, Pause, Idle, NotJudged };
+// Away: another program was in front of the game, which many games take as a reason to slow down.
+enum class FrameVerdict : uint8_t { Normal, Slow, Pause, Idle, Away, NotJudged };
 constexpr bool isGap(FrameVerdict verdict) { return verdict == FrameVerdict::Pause || verdict == FrameVerdict::Idle; }
+// Whether the figures leave it out.
+constexpr bool isLeftOut(FrameVerdict verdict) { return isGap(verdict) || verdict == FrameVerdict::Away; }
 
 // A frame as it is judged: from the end of the previous Present of the swap chain to the end of its own.
 struct FrameWindow
@@ -63,6 +67,13 @@ enum class CauseCategory : uint8_t
     Unknown
 };
 
+// How much of a cause is due to each thread.
+struct ThreadShare
+{
+    uint32_t thread = kNoIndex;
+    int64_t ticks = 0;
+};
+
 // Something spread over several threads of a process, or several routines of a driver, is a single
 // cause. Otherwise, work that moves between threads would look new in every frame. thread and
 // routine are the ones that contribute most.
@@ -73,6 +84,7 @@ struct FrameCause
     uint32_t process = kNoIndex;        // the one responsible: the one on the CPU, or the owner of the lock or of the packet
     uint32_t thread = kNoIndex;
     Frame routine = 0;                  // only for Interrupt
+    std::vector<ThreadShare> threads;   // the ones that took longer than usual and by how much, largest first; empty for Interrupt
     int64_t excess = 0;                 // total - typical
     int64_t total = 0, typical = 0;     // in this frame, and on average in the normal ones
     bool induced = false;               // a wait for the next refresh that is a consequence of the other causes
@@ -108,9 +120,35 @@ struct SlowFrame
     uint8_t doubts = 0;                 // combination of Doubt
     bool undecided = false;             // its causes could be different if the kernel functions had names
     WakeChain chain;
+    std::vector<uint32_t> comparedWith; // the normal frames, in Graphics::frames. See SequenceBlame::normal
 
     bool conclusive() const { return doubts == 0; }
 };
+
+// A stretch of the path of a frame in which a thread was working: the one that presents (OwnCpu) or one that it waited for.
+struct WorkSpan
+{
+    int64_t t0 = 0, t1 = 0;
+    uint32_t thread = kNoIndex;
+    CauseCategory category = CauseCategory::OwnCpu;
+};
+std::vector<WorkSpan> workIn(const WakeChain& chain);       // by time
+
+// A frame that slow ones were compared with.
+struct NormalFrame
+{
+    uint32_t frame = kNoIndex;          // in Graphics::frames
+    int64_t t0 = 0, t1 = 0;
+    std::vector<WorkSpan> work;
+};
+
+// How much of what the frame lost is due to one of its causes, or to its unexplained part. The parts of a frame can add up to
+// more than it lost, because others were shorter than usual, and each one is lowered in the same proportion. A wait that is
+// only a consequence counts as part of what led to it. This way they always add up to SlowFrame::excess, and every share of
+// the time lost has to come from here.
+int64_t lostTo(const SlowFrame& slow, const FrameCause& part);
+// For a frame without a main cause: whether that is because most of its delay is not explained. If not, it has several causes.
+bool isMostlyUnexplained(const SlowFrame& slow);
 
 // The same cause in all the slow frames.
 struct CauseTotal
@@ -119,8 +157,9 @@ struct CauseTotal
     SegmentKind what = SegmentKind::Unknown;
     uint32_t process = kNoIndex, thread = kNoIndex;
     Frame routine = 0;
+    std::vector<ThreadShare> threads;   // as in FrameCause, of all the frames
     bool creatingPipelines = false;
-    int64_t excess = 0;                 // sum over all slow frames, without the ones where it was induced
+    int64_t excess = 0;                 // sum of lostTo over all slow frames
     int64_t worst = 0;
     uint32_t worstFrame = kNoIndex;     // in Graphics::frames
     uint32_t frames = 0;                // in how many it appears
@@ -156,14 +195,18 @@ struct SequenceBlame
 {
     FrameSequence sequence;
     std::vector<SlowFrame> slow;        // by time
+    std::vector<NormalFrame> normal;    // those in SlowFrame::comparedWith, sorted by frame
     std::vector<CauseTotal> causes;     // largest excess first
-    int64_t unexplained = 0;
+    int64_t unexplained = 0;            // also from lostTo
     uint32_t conclusive = 0;
     uint32_t undecided = 0;             // see SlowFrame
     NameSource kernelNames = NameSource::Symbols;       // why they are undecided; Symbols if none is
     Periodicity period;                 // of all the slow frames together
     DisplayCheck display;
 };
+
+// What all its slow frames lost: what every share of the time lost is compared with.
+int64_t timeLost(const SequenceBlame& blame);
 
 struct FrameBlame
 {

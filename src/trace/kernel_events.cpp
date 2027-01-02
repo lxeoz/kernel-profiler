@@ -1,6 +1,7 @@
 #include "trace/kernel_events.h"
 #include "base/event_sources.h"
 #include "base/text.h"
+#include "trace/clean_text.h"
 #include "trace/payload_reader.h"
 
 #include <cstring>
@@ -17,6 +18,17 @@ std::string ansiToUtf8(const std::string& text)
     std::wstring wide(size, L'\0');
     MultiByteToWideChar(CP_ACP, 0, text.data(), (int)text.size(), wide.data(), size);
     return narrow(wide);
+}
+
+// "svchost.exe -k netsvcs -p -s Schedule" -> "Schedule"; empty if it does not name one.
+std::string serviceIn(std::string_view commandLine)
+{
+    constexpr std::string_view kService = " -s ";
+    constexpr size_t kLongest = 256;
+    const size_t at = commandLine.find(kService);
+    if (at == std::string_view::npos) return {};
+    const std::string_view rest = commandLine.substr(at + kService.size());
+    return cleanText(rest.substr(0, rest.find(' ')), kLongest);
 }
 
 EventType classifyPerfInfo(uint8_t opcode)
@@ -437,17 +449,30 @@ std::optional<ProcessEvent> decodeProcess(Payload data, uint8_t version)
     if (version >= 4) in.skip(4);       // flags
     in.skipAccount();
     event.name = ansiToUtf8(in.ansi());
+    if (equalsNoCase(event.name, "svchost.exe")) event.service = serviceIn(narrow(in.wide()));
     return event;
 }
 
-std::optional<ThreadEvent> decodeThread(Payload data)
+std::optional<ThreadEvent> decodeThread(Payload data, uint8_t version)
 {
     Reader in(data);
     ThreadEvent event{};
     event.pid = in.get<uint32_t>();
     event.tid = in.get<uint32_t>();
     if (!in.ok()) return std::nullopt;
-    in.skip(7 * 8 + 4 + 4);             // stacks, affinity, start, TEB, tag, priorities
+    if (version < 3) return event;      // before Windows 7 it had other fields in the same places
+    in.skip(4 * 8);                     // stacks
+    const auto affinity = in.get<uint64_t>(), start = in.get<uint64_t>();
+    in.skip(8);                         // TEB
+    const auto serviceTag = in.get<uint32_t>();
+    const auto basePriority = in.get<int8_t>();
+    in.skip(3);                         // priorities for memory and disk, flags
+    if (!in.ok()) return event;
+    event.affinity = affinity;
+    event.start = start;
+    event.serviceTag = serviceTag;
+    constexpr int8_t kHighest = 31;
+    if (basePriority >= 0 && basePriority <= kHighest) event.basePriority = basePriority;
     event.name = narrow(in.wide());
     return event;
 }

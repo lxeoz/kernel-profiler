@@ -13,6 +13,8 @@ std::string coreKindText(const Trace& trace, uint32_t cpu);         // "efficien
 std::string cacheName(const Trace& trace, uint32_t cpu);            // "L3 cache 2", with its size if they differ; empty like the other
 std::string cpuText(const Trace& trace, uint32_t cpu);              // both: "efficiency core, L3 cache 2"
 
+std::string cpuListText(const std::vector<uint32_t>& cpus);        // in order: "0-5, 12-17"
+
 // A short version for the name of a lane: "CPU 12" and "efficiency"; with several caches too, "CPU 12, efficiency" and "L3 2".
 struct CpuLabel { std::string name, detail; };
 CpuLabel cpuLabel(const Trace& trace, uint32_t cpu);

@@ -1,6 +1,7 @@
 #include "cli/memory_report.h"
 #include "analysis/diagnosis_text.h"
 #include "analysis/idle_states.h"
+#include "analysis/process_label.h"
 #include "analysis/system_series.h"
 #include "base/text.h"
 #include "cli/gpu_report.h"
@@ -56,9 +57,9 @@ void printMemory(const Trace& trace, TickRange range, std::span<const uint32_t> 
     if (programs.empty()) printf("  No readings.\n");
     else printf("  %9s %9s %9s %10s %9s %9s | %9s %9s %9s  %s\n", "in memory", "its own", "promised", "change", "most in", "most prom", "video", "most vid", "no fit", "program");
     for (const ProgramMemory& p : std::span(programs).first(std::min(rows, programs.size())))
-        printf("  %9s %9s %9s %10s %9s %9s | %9s %9s %9s  %s (%u)\n", amount(p.inRam).c_str(), amount(p.own).c_str(), amount(p.promised).c_str(),
+        printf("  %9s %9s %9s %10s %9s %9s | %9s %9s %9s  %s\n", amount(p.inRam).c_str(), amount(p.own).c_str(), amount(p.promised).c_str(),
             p.grew ? std::format("{}{}", p.grew > 0 ? '+' : '-', sizeText((uint64_t)std::abs(p.grew))).c_str() : "-", amount(p.mostInRam).c_str(), amount(p.mostPromised).c_str(),
-            amount(p.video).c_str(), amount(p.mostVideo).c_str(), amount(p.mostMovedOut).c_str(), printable(trace.processes[p.process].name).c_str(), trace.processes[p.process].pid);
+            amount(p.video).c_str(), amount(p.mostVideo).c_str(), amount(p.mostMovedOut).c_str(), printable(processLabelWithPid(trace.processes[p.process])).c_str());
     if (programs.size() > rows) printf("  ... and %zu more programs (-n shows more rows)\n", programs.size() - rows);
 }
 
@@ -74,7 +75,7 @@ void printMemoryCosts(const Trace& trace, std::span<const MemoryCost> costs, siz
     for (const MemoryCost& cost : costs.first(std::min(rows, costs.size())))
     {
         const std::string function = cost.function.empty() ? "(unknown)" : printable(cost.function);
-        printf("  %9s %9s %9u  %s: %s (%u)\n", amount(cost.kept).c_str(), sizeText(cost.bytes).c_str(), cost.requests, function.c_str(), printable(trace.processes[cost.process].name).c_str(), trace.processes[cost.process].pid);
+        printf("  %9s %9s %9u  %s: %s\n", amount(cost.kept).c_str(), sizeText(cost.bytes).c_str(), cost.requests, function.c_str(), printable(processLabelWithPid(trace.processes[cost.process])).c_str());
     }
     if (costs.size() > rows) printf("  ... and %zu more functions (-n shows more rows)\n", costs.size() - rows);
     printf("  Kept is what it had not given back at the end. These are the large pieces that a program asks Windows for:\n  the small ones of each object come out of them.\n");

@@ -1,4 +1,5 @@
 #include "analysis/memory_requests.h"
+#include "analysis/process_label.h"
 #include "analysis/program_choice.h"
 #include "analysis/system_series.h"
 #include "gui/theme.h"
@@ -143,7 +144,10 @@ private:
         setupColumn("Not given back", 150, ImGuiTableColumnFlags_DefaultSort | kNumeric);
         setupColumn("Asked for", 100, kNumeric);
         setupColumn("Requests", 90, kNumeric);
-        tableHeaders();
+        tableHeaders({
+            { Function, "The first one that is not of Windows. It is the one that ran out of room, not always the one that uses it most." },
+            { Kept, "Of what it asked for, what it still had at the end of the selection." },
+            { Asked, "The large blocks that it asked Windows for. The small pieces of each object come out of them and do not count." } });
         const auto& sorted = costOrder_.sort(costs->size(), costs_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const MemoryCost &x = (*costs)[a], &y = (*costs)[b];
             switch (column)
@@ -157,7 +161,7 @@ private:
         });
         auto cells = [&](const MemoryCost& cost) {
             const Process& process = trace.processes[cost.process];
-            return std::vector<std::string>{ cost.function.empty() ? "Unknown" : cost.function, std::format("{} ({})", process.name, process.pid), cost.kept ? sizeText(cost.kept) : "", sizeText(cost.bytes), formatCount(cost.requests) };
+            return std::vector<std::string>{ cost.function.empty() ? "Unknown" : cost.function, processLabelWithPid(process), cost.kept ? sizeText(cost.kept) : "", sizeText(cost.bytes), formatCount(cost.requests) };
         };
         copyCosts_.table(context, sorted, [&](uint32_t row) { return cells((*costs)[row]); });
         uint64_t most = 1;
@@ -207,7 +211,16 @@ private:
         setupColumn("Video memory", 150, kNumeric);
         setupColumn("Most video", 90, kNumeric);
         setupColumn("Did not fit", 88, kNumeric);
-        tableHeaders();
+        tableHeaders({
+            { InRam, "At the end of the selection, counting what it shares with others." },
+            { Own, "Of what is in memory, what no other program shares." },
+            { Promised, "What Windows has guaranteed it, in memory or in the page file." },
+            { Grew, "Of what it was promised, from the start of the selection to its end." },
+            { MostInRam, "The most that it had in memory during the selection." },
+            { MostPromised, "The most that it was promised during the selection." },
+            { Video, "In the graphics card, at the end of the selection." },
+            { MostVideo, "The most that it had in the graphics card during the selection." },
+            { MovedOut, "Video memory that was moved to normal memory because the graphics card was full." } });
 
         const auto& sorted = order_.sort(programs.size(), data_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const ProgramMemory &x = programs[a], &y = programs[b];
@@ -240,7 +253,7 @@ private:
     {
         const Process& process = trace.processes[program.process];
         auto size = [](uint64_t bytes) { return bytes ? sizeText(bytes) : std::string(); };
-        return { std::format("{} ({})", process.name, process.pid), size(program.inRam), size(program.own), size(program.promised), signedSize(program.grew), size(program.mostInRam), size(program.mostPromised),
+        return { processLabelWithPid(process), size(program.inRam), size(program.own), size(program.promised), signedSize(program.grew), size(program.mostInRam), size(program.mostPromised),
             size(program.video), size(program.mostVideo), size(program.mostMovedOut) };
     }
 

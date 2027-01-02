@@ -1,5 +1,6 @@
 #include "trace/trace_loader.h"
 #include "base/event_sources.h"
+#include "base/text.h"
 #include "graphics/graphics_collector.h"
 #include "trace/audio_events.h"
 #include "trace/counter_reader.h"
@@ -19,6 +20,8 @@
 #include "trace/packed_names_event.h"
 #include "trace/piece_event.h"
 #include "trace/pipeline_events.h"
+#include "trace/focus_events.h"
+#include "trace/priority_events.h"
 #include "trace/schedule_builder.h"
 #include "trace/stack_matcher.h"
 #include "trace/stack_table.h"
@@ -77,6 +80,7 @@ struct Outline
     FileNames files;                        // for now, only which ones are wanted
     std::vector<Cpu> cpus;
     EnvironmentList environment;
+    std::vector<std::pair<int64_t, ServiceEntry>> services;     // with the time at which they were listed
     Pc pc;
     std::optional<Piece> piece;
     CounterOutline counters;
@@ -104,7 +108,7 @@ struct Outline
             }
             break;
         case EventKind::Thread:
-            if (auto event = decodeThread(data)) directory.onThread(*event, type.phase, time);
+            if (auto event = decodeThread(data, record.EventHeader.EventDescriptor.Version)) directory.onThread(*event, type.phase, time);
             break;
         case EventKind::Image:
             if (auto event = decodeImage(data)) images.record(*event, type.phase, time);
@@ -160,6 +164,8 @@ struct Outline
             if (isEnvironmentEvent(record.EventHeader.ProviderId, record.EventHeader.EventDescriptor.Id))
                 if (auto list = decodeEnvironment(data); !list.empty()) environment = std::move(list);
             if (record.EventHeader.ProviderId == source::OwnPiece && record.EventHeader.EventDescriptor.Id == kPieceEvent.Id) piece = decodePiece(data);
+            if (isServicesEvent(record.EventHeader.ProviderId, record.EventHeader.EventDescriptor.Id))
+                for (ServiceEntry& service : decodeServices(data)) services.emplace_back(time, std::move(service));
             images.managed().onEvent(record);
             break;
         default:
@@ -169,8 +175,10 @@ struct Outline
 
     void finish(uint32_t cpuCount, int64_t frequency)
     {
-        directory.finish();
+        // In a snapshot they come from another session, whose events are all read after the rest: only now is every process known.
+        for (const auto& [time, service] : services) directory.onService(service.pid, service.name, time);
         images.finish(frequency);
+        directory.finish(&images);
         counters.finish(environment);
         cpus.resize(cpuCount);
         pc = takePc(environment, cpuCount);
@@ -344,12 +352,18 @@ public:
                 for (WindowPlace& window : decodeWindows(data)) window.time = time, trace_.pc.windows.push_back(window);
                 break;
             }
+            if (record.EventHeader.ProviderId == source::Win32k && record.EventHeader.EventDescriptor.Id == kFocusChangeId)
+            {
+                if (const auto change = decodeFocusChange(data, time)) focus_.push_back(*change);
+                break;
+            }
             system_.onEvent(record);
             network_.onEvent(record);
             user_.onEvent(record);
             names_.onEvent(record);
             audio_.onEvent(record);
             pipelines_.onEvent(record);
+            priorities_.onEvent(record);
             gpus_.onEvent(record);
             break;
         default:
@@ -361,7 +375,7 @@ public:
     {
         // Each step is short, but all of them together are not in a long capture: check between them.
         void (TraceBuilder::*const steps[])() =
-            { &TraceBuilder::finishInterrupts, &TraceBuilder::finishGraphics, &TraceBuilder::finishSystem, &TraceBuilder::finishAudio, &TraceBuilder::finishPipelines, &TraceBuilder::finishSchedule };
+            { &TraceBuilder::finishInterrupts, &TraceBuilder::finishGraphics, &TraceBuilder::finishSystem, &TraceBuilder::finishAudio, &TraceBuilder::finishPipelines, &TraceBuilder::finishPriorities, &TraceBuilder::finishFocus, &TraceBuilder::finishSchedule };
         for (auto step : steps)
         {
             if (stop.stop_requested()) return loadCancelled();
@@ -610,6 +624,48 @@ private:
         }
     }
 
+    // The threads of the kernel and of the virtual machines are those of drivers, which also set their priority from timers that interrupt
+    // whatever is running, and Windows records no interrupt for those.
+    static bool belongsToDrivers(const Process& process) { return process.pid == kSystemProcess || startsWithNoCase(widen(process.name), L"vmmem"); }
+
+    void finishPriorities()
+    {
+        Priorities& priorities = trace_.priorities;
+        priorities.recorded = !priorities_.changes.empty() || isOn("capture_priorities");
+        priorities.multimediaRecorded = !priorities_.multimedia.empty() || isOn("capture_mmcss");
+        std::erase_if(priorities_.changes, [&](const PriorityEvents::Change& change) { return change.time < begin_; });
+        // Drivers also set priorities while they interrupt whatever is running, which then has nothing to do with it. With events
+        // missing there is no telling whether that is what happened.
+        std::optional<InterruptTimes> interrupts;
+        if (trace_.complete() && !priorities_.changes.empty()) interrupts.emplace(trace_.interrupts);
+        for (const auto& [time, event, cpu, runningPid, runningTid] : priorities_.changes)
+        {
+            directory_.hint(event.tid, event.pid);
+            PriorityChange change{ .time = time, .thread = directory_.threadAt(event.tid, time), .before = event.before, .now = event.now };
+            const bool byDrivers = belongsToDrivers(directory_.processes[directory_.threads[change.thread].process]);
+            if (interrupts && runningTid && !byDrivers && !interrupts->inside(cpu, time))
+            {
+                directory_.hint(runningTid, runningPid);
+                change.by = directory_.threadAt(runningTid, time);
+            }
+            priorities.changes.push_back(change);
+        }
+        // Nothing before begin_ is left out: a thread that had joined is still in.
+        for (auto& [time, event, joined] : priorities_.multimedia)
+            priorities.multimedia.push_back({ .time = time, .thread = directory_.threadAt(event.tid, time), .joined = joined, .task = std::move(event.task) });
+        std::ranges::stable_sort(priorities.changes, {}, &PriorityChange::time);
+        std::ranges::stable_sort(priorities.multimedia, {}, &MultimediaChange::time);
+        priorities_ = {};
+    }
+
+    void finishFocus()
+    {
+        const auto program = [&](uint32_t pid, int64_t time) { return pid ? directory_.processAt(pid, time) : kNoIndex; };
+        for (const FocusEvent& event : focus_) trace_.focus.push_back({ event.time, program(event.before, event.time), program(event.now, event.time) });
+        std::ranges::stable_sort(trace_.focus, {}, &FocusChange::time);
+        focus_ = {};
+    }
+
     // The interval event may have been overwritten, or there may be several: deduce it from the gap
     // between samples of the same CPU. It takes the most common gap and not the median, because a
     // sleeping CPU skips many samples.
@@ -653,6 +709,8 @@ private:
     PackedNamesReader names_;
     AudioEvents audio_;
     PipelineEvents pipelines_;
+    PriorityEvents priorities_;
+    std::vector<FocusEvent> focus_;
     GpuReadings gpus_;
     CounterReader counters_;
     int64_t sessionStart_;

@@ -21,7 +21,8 @@ constexpr USHORT kDxgKrnlEvents[] = {
 constexpr USHORT kDxgKrnlState[] = { 29, 32, 424, 250, 110 };
 constexpr USHORT kDxgKrnlObjects[] = { 27, 28, 29, 30, 31, 32, 422, 423, 424, 250, 110 };
 // Never the input events: they say which key was pressed in any program. InputMeter listens to them, only in memory.
-constexpr USHORT kWin32kEvents[] = { 201, 301 };
+constexpr USHORT kWin32kEvents[] = { 201, 301,
+    26 };                                   // another program is now in front
 constexpr USHORT kDwmEvents[] = { 15, 196, 64, 69, 70, 101 };
 constexpr USHORT kDxgiEvents[] = { 42, 43, 55, 56 };
 constexpr USHORT kD3D9Events[] = { 1, 2 };
@@ -36,7 +37,7 @@ constexpr ULONGLONG kDxgKrnlKeywords = 0x8000001 | 0x840 | 0x4000000;
 // arrives. The keyword of the DWM events is 0x1 in Windows 10 and 0x80 in Windows 11: both are requested.
 constexpr EventProvider kProviders[] = {
     { L"DxgKrnl", source::DxgKrnl, TRACE_LEVEL_INFORMATION, kDxgKrnlKeywords, kDxgKrnlEvents },
-    { L"Win32k", source::Win32k, TRACE_LEVEL_INFORMATION, 0x1000, kWin32kEvents },
+    { L"Win32k", source::Win32k, TRACE_LEVEL_INFORMATION, 0x1000 | 0x20000, kWin32kEvents },
     { L"Dwm-Core", source::DwmCore, TRACE_LEVEL_VERBOSE, 0x81, kDwmEvents },
     { L"DXGI", source::Dxgi, TRACE_LEVEL_INFORMATION, 0x2, kDxgiEvents },
     { L"D3D9", source::D3D9, TRACE_LEVEL_INFORMATION, 0x2, kD3D9Events },

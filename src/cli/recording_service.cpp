@@ -21,7 +21,6 @@ namespace
 using namespace remote;
 using Clock = std::chrono::steady_clock;
 constexpr std::chrono::seconds kTick{ 1 };
-constexpr uint32_t kProtocol = 1;
 
 // A recording from start to stop.
 struct Recording
@@ -65,7 +64,7 @@ public:
 
     void run(const KilledCapture& killed)
     {
-        pipe_.send(Message("ready").set("version", kProtocol));
+        pipe_.send(readyMessage());
         tellRecovered(killed);
         while (!pipe_.closed())
         {

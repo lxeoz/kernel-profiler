@@ -1,5 +1,6 @@
 #include "analysis/cause_evidence.h"
 #include "analysis/file_costs.h"
+#include "analysis/process_label.h"
 #include "analysis/system_notes.h"
 #include "base/text.h"
 #include "gui/views/copy_button.h"
@@ -92,9 +93,9 @@ private:
             if (cost.file != kNoIndex) row.path = narrow(trace.files[cost.file]);
             else if (cost.flush) row.path = "A program asked the disk to really store what it had only accepted so far.\nEverybody else who needs the disk may have to wait meanwhile.";
             for (size_t i = 0; i < cost.processes.size() && i < kNamedPrograms; ++i)
-                row.allPrograms += (i ? "\n" : "") + std::format("{} ({})", trace.processes[cost.processes[i]].name, trace.processes[cost.processes[i]].pid);
+                row.allPrograms += (i ? "\n" : "") + processLabelWithPid(trace.processes[cost.processes[i]]);
             if (cost.processes.size() > kNamedPrograms) row.allPrograms += std::format("\nand {} more", cost.processes.size() - kNamedPrograms);
-            if (!cost.processes.empty()) row.programs = trace.processes[cost.processes[0]].name + (cost.processes.size() > 1 ? std::format(" and {} more", cost.processes.size() - 1) : "");
+            if (!cost.processes.empty()) row.programs = processLabel(trace.processes[cost.processes[0]]) + (cost.processes.size() > 1 ? std::format(" and {} more", cost.processes.size() - 1) : "");
             row.disk = diskTitle(trace, cost.disk);
             row.cost = std::move(cost);
             rows.push_back(std::move(row));
@@ -120,7 +121,15 @@ private:
         setupColumn("Page faults", 85, kNumeric);
         setupColumn("Fault time", 85, kNumeric);
         setupColumn("Disk", 170);
-        tableHeaders();
+        tableHeaders({
+            { Read, "What came from the disk. What Windows already had in memory does not count." },
+            { Operations, "Reads, writes and orders to store everything, of those that reached the disk." },
+            { Time, "How long the disk took with them, added up: operations at the same time count in full." },
+            { Worst, "The longest operation of the disk or page fault." },
+            { Calls, "Times that a program asked Windows for something of the file: opening it, reading it, asking for its details. Most of them never reach a disk." },
+            { WorstCall, "The longest of those calls, with the disk and anything in between, such as an antivirus." },
+            { Faults, "Times that a program touched memory that had to be read from the file first, and stopped until it was." },
+            { FaultTime, "How long they were stopped by that, added up." } });
 
         const uint64_t version = costs_.generation() * 1'000'003 + filterVersion_;
         const auto& sorted = order_.sort(files.size(), version, [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {

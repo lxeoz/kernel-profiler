@@ -81,6 +81,8 @@ private:
     std::span<const uint8_t> process(const RawEvent& event);
     std::span<const uint8_t> image(const RawEvent& event);
     std::span<const uint8_t> environment(const RawEvent& event);
+    std::span<const uint8_t> services(const RawEvent& event);
+    std::span<const uint8_t> multimedia(const RawEvent& event);
     std::span<const uint8_t> batch(const RawEvent& event);
     std::span<const uint8_t> managed(const RawEvent& event);
 

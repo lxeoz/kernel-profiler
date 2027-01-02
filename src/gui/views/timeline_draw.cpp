@@ -473,6 +473,7 @@ void TimelineView::drawLabelTooltip(const Trace& trace, const Row& row)
         if (const auto speed = system_->processor.cpus[row.index].within(visible.t0, visible.t1))
             text(speed->least == speed->most ? "At " + speedText(trace, row.index, speed->most) : std::format("From {} to {}", speedText(trace, row.index, speed->least), speedText(trace, row.index, speed->most)));
     if (row.kind == RowKind::Thread) text(std::format("Ready, without a CPU, {} ({})", formatDuration(trace, stats.ready), formatPercent((double)stats.ready, length)));
+    if (row.kind == RowKind::Thread) describePriorities(trace, row.index);
     ImGui::EndTooltip();
 }
 

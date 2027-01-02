@@ -21,11 +21,11 @@ bool canZip()
     return std::filesystem::is_regular_file(archiver(), ignored);
 }
 
-Result<void> writeZip(const std::filesystem::path& zip, const std::filesystem::path& folder, const std::vector<std::wstring>& names, std::stop_token stop)
+Result<void> writeZip(const std::filesystem::path& folder, const std::wstring& zip, const std::vector<std::wstring>& names, std::stop_token stop)
 {
     const std::filesystem::path program = archiver();
     // The format can hold the IDs and names of the user's account. Leave them empty.
-    std::wstring command = L"\"" + program.wstring() + L"\" --format zip --uid 0 --gid 0 --uname \"\" --gname \"\" -c -f \"" + zip.wstring() + L"\"";
+    std::wstring command = L"\"" + program.wstring() + L"\" --format zip --uid 0 --gid 0 --uname \"\" --gname \"\" -c -f \"" + zip + L"\"";
     for (const std::wstring& name : names) command += L" \"" + name + L"\"";
 
     // The job ends the other program if this one dies.
@@ -53,7 +53,7 @@ Result<void> writeZip(const std::filesystem::path& zip, const std::filesystem::p
     GetExitCodeProcess(process.get(), &code);
     if (!code && !stop.stop_requested()) return {};
     std::error_code ignored;
-    std::filesystem::remove(zip, ignored);
+    std::filesystem::remove(folder / zip, ignored);
     return fail(stop.stop_requested() ? "Canceled." : "Windows could not make the .zip.");
 }
 }

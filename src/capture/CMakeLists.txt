@@ -26,6 +26,7 @@ kprof_module(capture
         processor_layout.cpp
         recording_limit.cpp
         screens.cpp
+        services.cpp
         session_properties.cpp
         system_providers.cpp
     DEPENDS kprof_base

@@ -21,7 +21,8 @@ struct CauseRow
     size_t cost = kTooSmall;                // index of its group in SequenceReport::costs
     std::string title;
     std::string who;                        // short; empty if it is the presenting thread
-    std::string culprit;                    // complete
+    std::string culprit;                    // complete, with the part of each thread if there are several
+    std::string meaning;                    // what such a cause is
     std::string evidence;                   // files and kind of work, if known
     std::string rhythm;
     int64_t excess = 0;
@@ -34,7 +35,9 @@ struct CauseRow
 struct FrameRow
 {
     CauseId cause;                          // the main one
-    std::string title, who, culprit, evidence;
+    std::string title, who;                 // in separate columns
+    std::string label;                      // both in one: "Waited for GameThread"
+    std::string help;                       // everything that is known, in lines
 };
 
 struct SequenceReport
@@ -56,8 +59,8 @@ using SharedReport = std::shared_ptr<const StutterReport>;
 
 SharedReport stutterReport(const AnalysisContext& context, uint32_t process, std::stop_token stop);
 
-// The main cause of a frame as the list shows it, with the doubt if there is one.
-std::string mainCauseLabel(const SlowFrame& slow, const FrameRow& row);
+// The main cause of a frame as the list shows it, with the doubt if there is one. withWho: there is no column for it.
+std::string mainCauseLabel(const SlowFrame& slow, const FrameRow& row, bool withWho = false);
 // The given slow frames, in the same order, as a table to paste in a spreadsheet.
 std::string framesTable(const Trace& trace, const SequenceBlame& blame, const SequenceReport& sequence, std::span<const uint32_t> rows);
 }

@@ -138,7 +138,7 @@ void printFrames(const Trace& trace, const FrameBlame& blame, FrameNamer& namer,
         for (const FrameWindow& f : s.sequence.frames)
         {
             // The same frames that the figures count.
-            if (f.t1 <= f.t0 || isGap(f.verdict)) continue;
+            if (f.t1 <= f.t0 || isLeftOut(f.verdict)) continue;
             total += f.t1 - f.t0;
             ++counted;
         }
@@ -154,11 +154,12 @@ void printFrames(const Trace& trace, const FrameBlame& blame, FrameNamer& namer,
         printf("\n  Causes, by excess time\n  %9s %8s %9s  %s\n", "ms", "frames", "worst ms", "cause");
         for (const CauseTotal& c : std::span(s.causes).first(std::min(rows, s.causes.size())))
         {
-            std::string who = printable(culpritText(trace, c.process, c.thread, c.routine, c.category, namer));
-            printf("  %9.2f %8u %9.2f  %s%s%s%s\n", trace.ms(c.excess), c.frames, trace.ms(c.worst), std::string(causeTitle(c.category, c.what)).c_str(),
-                who.empty() ? "" : ": ", who.c_str(), evidenceText(trace, evidenceOf(trace, s, c, reader)).c_str());
+            std::string who = culpritText(trace, c.process, c.thread, c.routine, c.category, namer);
+            if (const std::string split = threadSplitText(trace, asCause(c)); !split.empty()) who += "; by thread: " + split;
+            printf("  %9.2f %8u %9.2f  %s%s\n", trace.ms(c.excess), c.frames, trace.ms(c.worst), printable(causeLabel(c.category, causeTitle(asCause(c), presenterOf(trace, s.slow[0])), who)).c_str(), evidenceText(trace, evidenceOf(trace, s, c, reader)).c_str());
         }
         printf("  %9.2f %8s %9s  Unexplained\n", trace.ms(s.unexplained), "", "");
+        if (const std::string reason = unexplainedReason(trace, s.slow); !reason.empty()) printf("%32s%s\n", "", printable(reason).c_str());
         printf("  Conclusive diagnosis for %u of %zu\n", s.conclusive, s.slow.size());
 
         std::vector<const SlowFrame*> worst;
@@ -168,13 +169,22 @@ void printFrames(const Trace& trace, const FrameBlame& blame, FrameNamer& namer,
         for (const SlowFrame* f : std::span(worst).first(std::min(rows, worst.size())))
         {
             printf("  %9.3f %9.2f %9.2f  ", trace.ms(f->window.t0 - trace.start) / 1000, trace.ms(f->window.t1 - f->window.t0), trace.ms(f->excess));
-            if (f->causes.empty()) printf("Unexplained");
+            if (f->category == CauseCategory::Unknown)
+            {
+                printf("%s", std::string(noCauseTitle(*f)).c_str());
+                if (!isMostlyUnexplained(*f) && !f->causes.empty())
+                    printf(": %.2f ms not explained, %.2f ms %s", trace.ms(lostTo(*f, f->unexplained)), trace.ms(lostTo(*f, f->causes[0])),
+                        printable(causeLabel(f->causes[0].category, causeTitle(f->causes[0], presenterOf(trace, *f)), culpritShortText(trace, presenterOf(trace, *f), f->causes[0], namer))).c_str());
+                if (const std::string reason = unexplainedReason(trace, { f, 1 }); !reason.empty()) printf("\n%32s%s", "", printable(reason).c_str());
+            }
             else
             {
                 const FrameCause& c = f->causes[0];
                 CauseEvidence evidence(trace, reader);
                 evidence.add(*f, c);
-                printf("%s (%.2f ms): %s%s", std::string(causeTitle(c.category, c.what)).c_str(), trace.ms(c.excess), culprit(trace, *f, c, namer).c_str(), evidenceText(trace, evidence).c_str());
+                std::string who = culprit(trace, *f, c, namer);
+                if (const std::string split = threadSplitText(trace, c); !split.empty()) who += printable("; by thread: " + split);
+                printf("%.2f ms: %s%s", trace.ms(c.excess), causeLabel(c.category, causeTitle(c, presenterOf(trace, *f)), who).c_str(), evidenceText(trace, evidence).c_str());
                 if (const uint32_t call = callBehind(*f, c); call != kNoIndex) printf("\n%32sIt was %s", "", printable(callTitle(trace, call)).c_str());
                 if (std::string work = workText(trace, c.work); !work.empty()) printf("\n%32s%s", "", work.c_str());
                 if (std::string parts = gamePartsText(trace, *f); !parts.empty()) printf("\n%32s%s", "", parts.c_str());

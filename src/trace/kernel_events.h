@@ -149,12 +149,18 @@ struct ProcessEvent
     uint32_t parent;
     uint32_t exitCode;              // only when it ends
     std::string name;               // empty if the event does not include it
+    std::string service;            // of an svchost.exe that says in its command line the only service it is for: the short name
 };
 
 struct ThreadEvent
 {
     uint32_t pid, tid;
     std::string name;               // empty if the thread has no name
+    // The rest is only known in the layout that Windows has used since 7.
+    uint64_t affinity = 0;          // CPUs of its processor group that it can run on; 0 = unknown
+    uint64_t start = 0;             // address of the function it starts in; 0 = unknown
+    uint32_t serviceTag = 0;        // number of the service that it works for, within its process; 0 = none or unknown
+    std::optional<int8_t> basePriority;
 };
 
 struct ImageEvent
@@ -191,6 +197,6 @@ std::optional<FileCallEvent> decodeFileCall(Payload data, uint8_t opcode);
 std::optional<FileCallEndEvent> decodeFileCallEnd(Payload data);
 std::optional<MemoryRequestEvent> decodeMemoryRequest(Payload data);
 std::optional<ProcessEvent> decodeProcess(Payload data, uint8_t version);
-std::optional<ThreadEvent> decodeThread(Payload data);
+std::optional<ThreadEvent> decodeThread(Payload data, uint8_t version);
 std::optional<ImageEvent> decodeImage(Payload data);
 }

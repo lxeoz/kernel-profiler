@@ -53,12 +53,12 @@ std::string callTitle(const Trace& trace, uint32_t index)
 
 std::string mainCauseText(const Trace& trace, const SlowFrame& slow, FrameNamer& namer)
 {
-    if (slow.category == CauseCategory::Unknown || slow.causes.empty()) return "Without a known cause";
+    if (slow.category == CauseCategory::Unknown || slow.causes.empty()) return std::string(noCauseTitle(slow));
     const Presenter presenter = presenterOf(trace, slow);
     const FrameCause& cause = slow.causes[0];
     std::string who = culpritShortText(trace, presenter, cause, namer);
     if (who.empty() && (cause.category == CauseCategory::Disk || cause.category == CauseCategory::HardFault)) who = filesText(trace, filesOf(trace, slow.chain, cause.segments));
-    return std::string(causeTitle(cause, presenter)) + (who.empty() ? "" : ": " + who);
+    return causeLabel(cause.category, causeTitle(cause, presenter), who);
 }
 
 std::string fileName(const Trace& trace, uint32_t file)

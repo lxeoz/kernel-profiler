@@ -1,9 +1,11 @@
 #include "cli/text_report.h"
+#include "analysis/culprit_names.h"
 #include "analysis/diagnosis_text.h"
 #include "analysis/function_costs.h"
 #include "analysis/interrupt_costs.h"
 #include "analysis/known_software.h"
 #include "analysis/moment.h"
+#include "analysis/process_label.h"
 #include "cli/printable.h"
 
 #include <algorithm>
@@ -48,7 +50,7 @@ void printThreads(const Trace& trace, std::span<const uint32_t> threads)
         if (!thread.running) break;     // sorted by CPU, highest first
         double average = thread.readyCount ? micros(trace, thread.readyTotal) / thread.readyCount : 0;
         printf("  %7u %10.2f %9u %9.1f us %9.1f us  %s\n", thread.tid, trace.ms(thread.running), thread.switchesIn,
-            average, micros(trace, thread.readyMax), printable(thread.name).c_str());
+            average, micros(trace, thread.readyMax), printable(thread.name.empty() ? threadOrigin(trace, index) : thread.name).c_str());
     }
 }
 }
@@ -78,7 +80,7 @@ void printOverview(const Trace& trace, const CpuUsage& usage, size_t rows)
     printf("\n== Processes ==\n  %7s %10s %7s %9s  %s\n", "PID", "CPU ms", "CPU%", "samples", "process");
     for (const ProcessUsage& p : shown)
         printf("  %7u %10.2f %6.2f%% %9zu  %s\n", trace.processes[p.process].pid, trace.ms(p.running),
-            percent((double)p.running, capacity), p.samples.size(), printable(trace.processes[p.process].name).c_str());
+            percent((double)p.running, capacity), p.samples.size(), printable(processLabel(trace.processes[p.process])).c_str());
     printf("  Idle: %.2f%% (%zu idle samples fell inside a DPC or ISR)\n",
         percent((double)usage.idle, capacity), usage.idleSamplesInInterrupt);
 
@@ -87,7 +89,7 @@ void printOverview(const Trace& trace, const CpuUsage& usage, size_t rows)
     for (const ProcessUsage& p : shown)
         if (double ratio = p.sampledRatio(trace); (double)p.running > kMinCapacityToWarn * capacity && ratio < kLowSampling)
             printf("  Note: only %.0f%% of the CPU time of %s was sampled (normal for virtual machines).\n",
-                100 * ratio, printable(trace.processes[p.process].name).c_str());
+                100 * ratio, printable(processLabel(trace.processes[p.process])).c_str());
 }
 
 void printGroup(const Trace& trace, const CpuUsage& usage, std::span<const ProcessUsage* const> processes)
@@ -142,7 +144,7 @@ void printInterrupts(const Trace& trace, FrameNamer& namer, size_t rows)
 void printProcess(const Trace& trace, const ProcessUsage& process, FrameNamer& namer, size_t rows)
 {
     const Process& info = trace.processes[process.process];
-    printf("\n== %s (PID %u): %zu samples ==\n", printable(info.name).c_str(), info.pid, process.samples.size());
+    printf("\n== %s (PID %u): %zu samples ==\n", printable(processLabel(info)).c_str(), info.pid, process.samples.size());
     if (!process.samples.empty())
     {
         size_t interrupted = std::ranges::count_if(process.samples, [&](uint32_t i) { return trace.samples[i].inInterrupt; });

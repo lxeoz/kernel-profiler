@@ -28,6 +28,7 @@ using FindingRule = void (*)(const FindingInput& in, std::vector<Finding>& out);
 void findCaptureLimits(const FindingInput& in, std::vector<Finding>& out);
 // These need a game with frames.
 void findCauses(const FindingInput& in, std::vector<Finding>& out);             // of slow frames, and what takes a little from all
+void findSlowGroups(const FindingInput& in, std::vector<Finding>& out);         // slow frames that came together. After findCauses
 void findPcEvents(const FindingInput& in, std::vector<Finding>& out);           // what the user marked, and programs that opened or closed
 void findSystemTroubles(const FindingInput& in, std::vector<Finding>& out);
 void findSharedCore(const FindingInput& in, std::vector<Finding>& out);
@@ -36,6 +37,8 @@ void findNetwork(const FindingInput& in, std::vector<Finding>& out);
 void findAudio(const FindingInput& in, std::vector<Finding>& out);
 void findFullCpu(const FindingInput& in, std::vector<Finding>& out);
 void findPace(const FindingInput& in, std::vector<Finding>& out);
+void findPaceDrops(const FindingInput& in, std::vector<Finding>& out);          // stretches with a lower frame rate
+void findNotInFront(const FindingInput& in, std::vector<Finding>& out);         // the user had another program in front. After findPaceDrops
 void findFrameGeneration(const FindingInput& in, std::vector<Finding>& out);
 void findUnevenMotion(const FindingInput& in, std::vector<Finding>& out);
 void findNeverShown(const FindingInput& in, std::vector<Finding>& out);

@@ -34,7 +34,7 @@ struct FrameFacts
     FrameLimit limit = FrameLimit::Unclear;
 
     int64_t time() const { return window.t1 - window.t0; }
-    bool counts() const { return time() > 0 && !isGap(window.verdict); }    // whether it is in the figures
+    bool counts() const { return time() > 0 && !isLeftOut(window.verdict); }    // whether it is in the figures
 };
 
 // The frames of a swap chain, by time.
@@ -96,6 +96,7 @@ struct FrameStats
 {
     size_t frames = 0;                  // without pauses or gaps with nothing to draw
     size_t gaps = 0, stutters = 0;
+    size_t away = 0;                    // also left out: the ones drawn while another program was in front of the game
     double seconds = 0;                 // the sum of their lengths
     double averageFps = 0;
     std::optional<double> low1, low01;  // fps; empty with too few frames to have a slowest 1% or 0.1%

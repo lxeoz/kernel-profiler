@@ -380,7 +380,7 @@ void StartPage::drawOptions(StartPageContext& context)
             tooltip("Writes down when the mouse moved and when each program found out. Never where to, and nothing at all of the keyboard.");
             option("Files", "Opening a file or reading it can be slow without reaching the disk, for example because of an antivirus.");
             changed |= checkbox("Every call, not only the disk", r.extras.files);
-            constexpr const char* kWaits = "Shows in which function each thread was waiting. It is what disturbs the game most, above all one with many threads. "
+            constexpr const char* kWaits = "Shows in which function each thread was waiting. It takes CPU time from the game, above all from one with many threads. "
                 "Without it, the causes of the slow frames are still found.";
             option("Waits", kWaits);
             changed |= checkbox("Where each thread waited", r.extras.waits);

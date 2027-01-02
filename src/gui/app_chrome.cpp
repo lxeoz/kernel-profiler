@@ -1,5 +1,7 @@
 // The part of App around the views: the bar at the top with its menus, the status bar and the notices.
+#include "analysis/process_label.h"
 #include "gui/app.h"
+#include "analysis/culprit_names.h"
 #include "analysis/diagnosis_text.h"
 #include "base/text.h"
 #include "gui/notice_bar.h"
@@ -333,12 +335,12 @@ void App::drawPath(float end)
     if (s.process && *s.process < trace.processes.size())
     {
         const Process& process = trace.processes[*s.process];
-        part("process", shortened(process.name, 40), std::format("Only this program is shown (PID {}). Click to show all of them.", process.pid), [](Selection& v) { v.process.reset(); v.thread.reset(); });
+        part("process", shortened(processLabel(process), 40), std::format("Only this program is shown (PID {}). Click to show all of them.", process.pid), [](Selection& v) { v.process.reset(); v.thread.reset(); });
     }
     if (s.thread && *s.thread < trace.threads.size())
     {
         const Thread& thread = trace.threads[*s.thread];
-        part("thread", thread.name.empty() ? "Thread " + std::to_string(thread.tid) : shortened(thread.name, 30), std::format("Only this thread is shown (TID {}). Click to show all of them.", thread.tid), [](Selection& v) { v.thread.reset(); });
+        part("thread", thread.name.empty() ? "Thread " + threadLabel(trace, *s.thread) : shortened(thread.name, 30), std::format("Only this thread is shown (TID {}). Click to show all of them.", thread.tid), [](Selection& v) { v.thread.reset(); });
     }
     if (s.cpu) part("cpu", "CPU " + std::to_string(*s.cpu), "Only this CPU is shown. Click to show all of them.", [](Selection& v) { v.cpu.reset(); });
     if (s.frame) part("frame", "Frame " + formatCount(*s.frame), "Click to let go of this frame.", [](Selection& v) { v.frame.reset(); });
@@ -366,6 +368,11 @@ void App::drawStatus()
                 ImGui::SameLine(0, px(16));
                 coloredText(palette().warning, "⚠ Incomplete capture");
                 explained(missing);
+            }
+            if (const std::string note = slowFrames_->note(selection_.current()); !note.empty())
+            {
+                ImGui::SameLine(0, px(16));
+                text(note);
             }
             drawSymbolStatus();
         }

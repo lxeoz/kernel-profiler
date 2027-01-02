@@ -1,6 +1,7 @@
 #include "analysis/wake_chain.h"
 #include "analysis/cpu_usage.h"
 #include "analysis/formatters.h"
+#include "analysis/thread_use.h"
 #include "base/text.h"
 
 #include <algorithm>
@@ -287,9 +288,12 @@ struct WakeChainWalker::State
         return kNoIndex;
     }
 
-    int64_t idleElsewhere(uint32_t cpu, int64_t t0, int64_t t1) const
+    void measureIdle(ChainSegment& segment) const
     {
-        int64_t most = 0;
+        const uint32_t cpu = schedule.runs[segment.run].cpu;
+        const int64_t t0 = segment.t0, t1 = segment.t1;
+        const auto allowed = allowedCpus(trace, segment.thread);
+        segment.affinityKnown = allowed.has_value();
         for (uint32_t other = 0; other + 1 < schedule.cpuOffsets.size(); ++other)
         {
             if (other == cpu) continue;
@@ -298,9 +302,9 @@ struct WakeChainWalker::State
             auto it = std::ranges::partition_point(runs, [&](const Run& run) { return run.t0 < t1; });
             while (it != runs.begin() && (--it)->t1 > t0)
                 if (isIdle(it->thread)) idle += std::min(it->t1, t1) - std::max(it->t0, t0);
+            int64_t& most = allowed && !(*allowed >> other & 1) ? segment.idleForbidden : segment.idleElsewhere;
             most = std::max(most, idle);
         }
-        return most;
     }
 
     // ---- Segments. Each function covers from `cursor` back to `lo`
@@ -311,7 +315,7 @@ struct WakeChainWalker::State
         segment.t0 = lo;
         segment.t1 = cursor;
         segment.thread = chain.hops[segment.hop].thread;
-        if (segment.kind == SegmentKind::Ready) segment.idleElsewhere = idleElsewhere(schedule.runs[segment.run].cpu, lo, cursor);
+        if (segment.kind == SegmentKind::Ready) measureIdle(segment);
         cursor = lo;
         chain.segments.push_back(segment);
     }
@@ -353,26 +357,48 @@ struct WakeChainWalker::State
         emit(base, lo);
     }
 
-    // The thread was ready until `next` started. What matters is who was using that CPU meanwhile.
-    void emitReady(const Run& next, const ChainSegment& base, int64_t lo)
+    // The thread was ready until `next` started. Who kept it waiting:
+    // - If another thread took its CPU, that one, for as long as it stayed there. It does not matter that the thread went on
+    //   later in another CPU, or that this one was idle before: it was looking for a place because it had lost its own.
+    // - For the rest, whoever had the CPU where it went on, which is the one that it ended up waiting for. If that CPU was idle,
+    //   nobody kept it waiting: it is what Windows took to start it. A thread that was woken had no CPU to lose, so this is all
+    //   there is to it; the same if its CPU was left idle, because then nobody took it.
+    // `lost`: the run that it was taken out of; kNoIndex if it was waiting before.
+    void emitReady(const Run& next, uint32_t lost, const ChainSegment& base, int64_t lo)
+    {
+        if (const uint32_t taker = takerOf(trace, lost); taker != kNoIndex)
+        {
+            const Run& taken = schedule.runs[taker];
+            emitOccupied(next.cpu, next.thread, base, std::max(lo, taken.t1));
+            ChainSegment segment = base;
+            segment.kind = SegmentKind::Ready;
+            segment.run = taker;
+            segment.occupant = taken.thread;
+            emitOnCpu(segment, taken.cpu, std::max(lo, taken.t0));
+        }
+        emitOccupied(next.cpu, next.thread, base, lo);
+    }
+
+    // The ready time goes to whoever had that CPU.
+    void emitOccupied(uint32_t cpu, uint32_t thread, const ChainSegment& base, int64_t lo)
     {
         while (cursor > lo)
         {
             ChainSegment segment = base;
-            segment.run = runBefore(next.cpu, cursor);
+            segment.run = runBefore(cpu, cursor);
             const Run* run = segment.run == kNoIndex ? nullptr : &schedule.runs[segment.run];
             if (!run || run->t1 < cursor)
             {
                 segment.run = base.run;
                 segment.reason = UnknownReason::NoOccupant;
-                emitOnCpu(segment, next.cpu, run ? std::max(lo, run->t1) : lo);
+                emitOnCpu(segment, cpu, run ? std::max(lo, run->t1) : lo);
                 continue;
             }
             segment.occupant = run->thread;
-            if (run->thread == next.thread) segment.reason = UnknownReason::Contradictory;
+            if (run->thread == thread) segment.reason = UnknownReason::Contradictory;
             else if (!isKnown(run->thread)) segment.reason = UnknownReason::NoOccupant;
             else segment.kind = SegmentKind::Ready;
-            emitOnCpu(segment, next.cpu, std::max(lo, run->t0));
+            emitOnCpu(segment, cpu, std::max(lo, run->t0));
         }
     }
 
@@ -407,7 +433,7 @@ struct WakeChainWalker::State
         if (last && leftReady(last->end))
         {
             base.yielded = last->end == RunEnd::Yielded;
-            return emitReady(next, base, lo);
+            return emitReady(next, (uint32_t)(last - schedule.runs.data()), base, lo);
         }
         if (last && last->end == RunEnd::Terminated) return emitUnknown(base, UnknownReason::Contradictory, lo);
         if (next.wake >= schedule.wakes.size()) return emitUnknown(base, UnknownReason::MissingWake, lo);
@@ -417,7 +443,7 @@ struct WakeChainWalker::State
         if (wake.thread != next.thread || wake.time > next.t0 || (last && wake.time < last->t0))
             return emitUnknown(base, UnknownReason::Contradictory, lo);
 
-        emitReady(next, base, std::max(lo, wake.time));
+        emitReady(next, kNoIndex, base, std::max(lo, wake.time));
         base.interrupt = wake.interrupt;
         // If how the run ended is not known, the thread may not have been waiting after it.
         if (last && last->end == RunEnd::Unknown) return emitUnknown(base, UnknownReason::LostSwitch, lo);

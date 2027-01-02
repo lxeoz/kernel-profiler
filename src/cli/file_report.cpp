@@ -1,5 +1,6 @@
 #include "cli/file_report.h"
 #include "analysis/cause_evidence.h"
+#include "analysis/process_label.h"
 #include "analysis/system_notes.h"
 #include "base/text.h"
 #include "cli/printable.h"
@@ -29,7 +30,7 @@ void printSlowCalls(const Trace& trace, std::span<const FileCost> costs, size_t 
         const uint32_t process = call.thread < trace.threads.size() ? trace.threads[call.thread].process : kNoIndex;
         const std::string name = paths ? narrow(trace.files[cost->file]) : fileTitle(trace, cost->file);
         printf("  %9.3f %10.2f  %s\n", trace.ms(call.t0 - trace.start) / 1000, trace.ms(cost->worstCall),
-            printable(std::format("{}: {} {}{}", process == kNoIndex ? "(unknown)" : trace.processes[process].name, callText(call.kind), name, call.failed ? " (failed)" : "")).c_str());
+            printable(std::format("{}: {} {}{}", process == kNoIndex ? "(unknown)" : processLabel(trace.processes[process]), callText(call.kind), name, call.failed ? " (failed)" : "")).c_str());
     }
     printf("  An antivirus that looks at the file first, or another program that has it, look like this.\n");
 }
@@ -50,7 +51,7 @@ void printFiles(const Trace& trace, std::span<const FileCost> costs, size_t rows
         std::string name = cost.flush ? "(orders to store everything)" : cost.file == kNoIndex ? "(unknown file)"
             : paths ? narrow(trace.files[cost.file]) : fileTitle(trace, cost.file);
         std::string programs;
-        for (size_t i = 0; i < std::min<size_t>(cost.processes.size(), 3); ++i) programs += (i ? ", " : ": ") + trace.processes[cost.processes[i]].name;
+        for (size_t i = 0; i < std::min<size_t>(cost.processes.size(), 3); ++i) programs += (i ? ", " : ": ") + processLabel(trace.processes[cost.processes[i]]);
         if (cost.processes.size() > 3) programs += std::format(" and {} more", cost.processes.size() - 3);
         if (cost.disk != kNoIndex) disks.insert(cost.disk);
         printf("  %9s %9s %7u %10.2f %10.2f %7u %10.2f %5s %7u %10.2f  %s\n", sizeText(cost.readBytes).c_str(), sizeText(cost.writtenBytes).c_str(), cost.operations, trace.ms(cost.time),

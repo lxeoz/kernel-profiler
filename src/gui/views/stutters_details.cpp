@@ -40,10 +40,10 @@ std::vector<Part> partsOf(const Trace& trace, const SlowFrame& slow, FrameNamer&
     auto add = [&](const FrameCause& cause) {
         if (std::max(cause.total, cause.typical) * 50 < window && !parts.empty()) return;
         Part part{ causeGroup(cause.category, cause.what), std::string(causeShortTitle(cause.category, cause.what)), std::string(causeTitle(cause, presenter)), cause.total, cause.typical };
-        std::string who = culpritShortText(trace, presenter, cause, namer);
-        if (!who.empty()) part.label += ": " + who;
-        std::string culprit = culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, namer);
+        part.label = causeLabel(cause.category, part.label, culpritShortText(trace, presenter, cause, namer));
+        const std::string culprit = culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, namer), split = threadSplitText(trace, cause);
         if (!culprit.empty()) part.help += "\n" + culprit;
+        if (!split.empty()) part.help += "\nBy thread: " + split;
         rest.total -= part.total;
         rest.typical -= part.typical;
         parts.push_back(std::move(part));
@@ -114,7 +114,7 @@ void drawBreakdown(const Trace& trace, const std::vector<Part>& parts)
     setupColumn("Normal", figure, kNumeric | (tight ? ImGuiTableColumnFlags_Disabled : 0));
     setupColumn("This frame", figure + 8, kNumeric);
     setupColumn("Extra", figure, kNumeric);
-    tableHeaders();
+    tableHeaders({ { 1, "On average, in the normal frames around this one." } });
     for (const Part& part : parts)
     {
         ImGui::TableNextRow();
@@ -196,7 +196,9 @@ void StutterDetails::drawCause(ViewContext& context, const SlowFrame& slow, cons
 {
     if (main) heading("Why: " + cause.title);
     else if (!disclosure("cause", "Also: " + cause.title, palette().text)) return;
+    if (!cause.meaning.empty()) paragraph(cause.meaning, palette().text);
     paragraph(cause.summary, palette().muted);
+    if (!cause.split.empty()) paragraph(cause.split, palette().text);
     if (!cause.recognized.empty()) paragraph(cause.recognized, palette().text);
     if (!cause.work.empty()) paragraph(cause.work, palette().text);
     for (size_t i = 0; i < cause.steps.size(); ++i)

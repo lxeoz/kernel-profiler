@@ -1,5 +1,6 @@
 #include "cli/audio_report.h"
 #include "analysis/audio_use.h"
+#include "analysis/process_label.h"
 #include "cli/printable.h"
 
 #include <algorithm>
@@ -13,7 +14,7 @@ namespace
 std::string nameOf(const Trace& trace, uint32_t process)
 {
     if (process >= trace.processes.size()) return "A program that Windows does not name";
-    return printable(trace.processes[process].name) + " (" + std::to_string(trace.processes[process].pid) + ")";
+    return printable(processLabelWithPid(trace.processes[process]));
 }
 }
 

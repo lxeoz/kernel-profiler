@@ -12,7 +12,7 @@
 
 namespace kprof::cli
 {
-enum class Command { Help, Run, Record, Watch, Report, Summary, Html, Frames, Files, Events, Network, Memory, Code, Export, Diff, Pack, Session, Counters, Stop, Leftovers, Serve };
+enum class Command { Help, Version, Run, Record, Watch, Report, Summary, Html, Frames, Files, Events, Network, Memory, Code, Export, Diff, Pack, Session, Counters, Stop, Leftovers, Serve };
 enum class ExportFormat { Folded, Speedscope, Json, PresentMon };
 constexpr bool holdsStacks(ExportFormat format) { return format == ExportFormat::Folded || format == ExportFormat::Speedscope; }
 
@@ -21,6 +21,8 @@ struct Options
 {
     Command command = Command::Help;
     std::filesystem::path trace = L"kprof.etl";
+    bool namesTrace = false;                    // in run and record, `trace` was asked for and is not the usual name
+    bool replace = false;                       // in run and record, overwrite the trace if it exists
 
     std::optional<std::chrono::milliseconds> duration = std::chrono::seconds(10);  // empty = until Ctrl+C
     uint32_t sampleHz = 1000;

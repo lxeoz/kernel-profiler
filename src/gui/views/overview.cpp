@@ -1,5 +1,6 @@
 #include "analysis/diagnosis_text.h"
 #include "analysis/pc_use.h"
+#include "analysis/process_label.h"
 #include "analysis/program_choice.h"
 #include "analysis/system_notes.h"
 #include "gui/views/copy_button.h"
@@ -219,7 +220,11 @@ private:
         setupColumn("CPU %", 140, kNumeric);
         setupColumn("CPU readings", 100, kNumeric);
         setupColumn("Threads", 60, kNumeric);
-        tableHeaders();
+        tableHeaders({
+            { Cpu, "How long it was running, added up over all the CPUs." },
+            { Share, "Of the time that all the CPUs had to give." },
+            { Samples, "How many times the recording looked at a CPU and found it running. The times of its functions come from them." },
+            { Threads, "The ones that ran while recording." } });
 
         const auto& rows = order_.sort(processes.size(), context.document().id(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const ProcessUsage &x = processes[a], &y = processes[b];
@@ -249,7 +254,7 @@ private:
                         s.process = selected ? std::nullopt : std::optional(index);     // a second click clears it
                         s.thread.reset();
                     });
-                cellText(process.name);
+                cellText(processLabel(process));
                 ImGui::TableNextColumn();
                 cellNumber(std::to_string(process.pid));
                 ImGui::TableNextColumn();

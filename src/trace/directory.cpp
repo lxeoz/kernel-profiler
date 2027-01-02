@@ -1,4 +1,5 @@
 #include "trace/directory.h"
+#include "trace/image_map.h"
 
 #include <algorithm>
 
@@ -48,13 +49,14 @@ Directory::Directory()
     Thread idle;
     idle.name = "Idle";
     threads.push_back(std::move(idle));
-    origins_.push_back({ 0, 0 });
+    origins_.push_back({ 0, 0, 0 });
     threadsByTid_[0].push_back(kIdleThread);
 }
 
 void Directory::onProcess(const ProcessEvent& event, Phase phase, int64_t time)
 {
-    Process& process = processes[recordLife(processes, processesByPid_, event.pid, phase, time)];
+    const uint32_t index = recordLife(processes, processesByPid_, event.pid, phase, time);
+    Process& process = processes[index];
     process.pid = event.pid;
     if (event.parent) process.parent = event.parent;
     if (phase == Phase::Start) process.started = true;
@@ -62,25 +64,54 @@ void Directory::onProcess(const ProcessEvent& event, Phase phase, int64_t time)
     if (event.pid == 0) process.name = "Idle";
     else if (!event.name.empty()) process.name = event.name;
     else if (process.name.empty()) process.name = "pid " + std::to_string(event.pid);
+    if (!event.service.empty()) shortServices_[index] = event.service;
+}
+
+void Directory::onService(uint32_t pid, const std::string& name, int64_t time)
+{
+    const uint32_t index = ownerAt(processes, processesByPid_, pid, time);
+    if (index == kNoIndex) return;
+    std::vector<std::string>& services = processes[index].services;
+    if (!std::ranges::contains(services, name)) services.push_back(name);
 }
 
 void Directory::onThread(const ThreadEvent& event, Phase phase, int64_t time)
 {
     if (event.tid == 0) return;                 // the constructor already added the idle threads, as one
     uint32_t index = recordLife(threads, threadsByTid_, event.tid, phase, time);
-    if (index == origins_.size()) origins_.push_back({ event.pid, time });
+    if (index == origins_.size()) origins_.push_back({ event.pid, time, event.start });
     Thread& thread = threads[index];
     thread.tid = event.tid;
     // The name is usually set after the thread is created: the last one known wins.
     if (!event.name.empty()) thread.name = event.name;
+    // A thread may get its service once it is already running.
+    if (event.serviceTag) thread.serviceTag = event.serviceTag;
+    if (event.basePriority)
+    {
+        if (!thread.basePriority) thread.basePriority = event.basePriority;
+        thread.lastBasePriority = event.basePriority;
+    }
+    if (event.affinity)
+    {
+        if (!thread.affinity) thread.affinity = event.affinity;
+        thread.lastAffinity = event.affinity;
+    }
 }
 
 void Directory::hint(uint32_t tid, uint32_t pid) { hints_.try_emplace(tid, pid); }
 
-void Directory::finish()
+void Directory::finish(const ImageMap* images)
 {
-    for (size_t i = 0; i < threads.size(); ++i) threads[i].process = processAt(origins_[i].pid, origins_[i].seen);
+    for (size_t i = 0; i < threads.size(); ++i)
+    {
+        const Origin& origin = origins_[i];
+        threads[i].process = processAt(origin.pid, origin.seen);
+        if (images && origin.start) threads[i].startModule = frameModule(images->resolve(origin.pid, origin.start, origin.seen));
+    }
     origins_ = {};
+    for (const auto& [index, service] : shortServices_)
+        if (processes[index].services.empty()) processes[index].services.push_back(service);
+    shortServices_ = {};
 }
 
 uint32_t Directory::processAt(uint32_t pid, int64_t time)

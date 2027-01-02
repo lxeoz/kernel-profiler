@@ -1,4 +1,5 @@
 #include "analysis/cause_kind.h"
+#include "analysis/process_label.h"
 #include "base/text.h"
 
 namespace kprof
@@ -52,7 +53,7 @@ std::string groupOf(const Trace& trace, FindingKind kind, uint32_t process, Fram
     case FindingKind::BackgroundCpu:
     case FindingKind::OtherProgram:
     case FindingKind::GpuShared:
-        return process < trace.processes.size() ? lowerCase(trace.processes[process].name) : "";
+        return process < trace.processes.size() ? lowerCase(processLabel(trace.processes[process])) : "";
     case FindingKind::Driver:    return std::to_string(frameModule(routine));
     case FindingKind::OwnThread: return std::to_string((int)what);     // busy, asleep or yielding are different things
     default:                     return {};

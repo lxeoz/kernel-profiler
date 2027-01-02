@@ -26,14 +26,14 @@ const char* const kDeveloperFileHolds = "One slow frame with some seconds around
     "The whole capture stays on this PC, and nothing is sent: you attach the file yourself.";
 const char* const kDeveloperFileLeavesOut = "Taken out: the command lines and the accounts of all programs, the name of this PC, your name in the paths, "
     "and the names of what is in your Documents, Desktop, Downloads, Pictures, Music, Videos and OneDrive, unless it is in the folder of the game or in My Games.";
-const char* const kDeveloperFileStillSays = "Still there: the names of all the programs that were open while recording, their threads, the names and folders of other files that were read or written, names of "
+const char* const kDeveloperFileStillSays = "Still there: the names of all the programs that were open while recording, their threads and services, the names and folders of other files that were read or written, names of "
     "functions, the parts and the settings of this PC, and when it was recorded. Only give it to somebody you trust.";
 
 namespace
 {
 // Progress at the end of each step.
 constexpr double kStudied = 0.2, kCut = 0.5, kRead = 0.6, kNamed = 0.8, kChecked = 0.9;
-constexpr wchar_t kTraceName[] = L"slow-frame.etl", kPageName[] = L"results.html";
+constexpr wchar_t kTraceName[] = L"slow-frame.etl", kPageName[] = L"results.html", kZipName[] = L"ready.zip";
 
 std::unexpected<Error> canceled() { return fail("Canceled."); }
 
@@ -235,8 +235,8 @@ Result<DeveloperFile> saveForDeveloper(const std::filesystem::path& source, cons
     if (zip)
     {
         if (auto page = writePage(folder / kPageName, *last, theirView.study, theirView.symbols, words, stop); !page) return std::unexpected(page.error());
-        ready = folder / L"ready.zip";
-        if (auto zipped = writeZip(ready, folder.path(), { kTraceName, kPageName }, stop); !zipped) return std::unexpected(zipped.error());
+        ready = folder / kZipName;
+        if (auto zipped = writeZip(folder.path(), kZipName, { kTraceName, kPageName }, stop); !zipped) return std::unexpected(zipped.error());
     }
     made.bytes = std::filesystem::file_size(ready, ignored);
     if (stop.stop_requested()) return canceled();

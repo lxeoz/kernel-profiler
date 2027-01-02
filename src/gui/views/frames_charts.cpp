@@ -437,6 +437,7 @@ void FrameCharts::drawTooltip(const ViewContext& context, const FrameFacts& fact
             row("", fps_ ? std::format("Stutter: the ones around it ran at {:.0f} FPS", 1000 / trace.ms(f->window.median)) : std::format("Stutter: the ones around it took {:.2f} ms", trace.ms(f->window.median)));
         else if (f->window.verdict == FrameVerdict::Pause) row("", "Pause: not in the figures");
         else if (f->window.verdict == FrameVerdict::Idle) row("", "Nothing to draw: not in the figures");
+        else if (f->window.verdict == FrameVerdict::Away) row("", "Another program was in front: not in the figures");
         if (f->counts() && data_->series.limitsKnown && !data_->series.onDemand) row("Limited by", std::string(limitName(f->limit)));
         if (f->cpuBusy >= 0) row("CPU busy", formatMs(trace.ms(f->cpuBusy)));
         if (f->gpuBusy >= 0) row("GPU busy", (f->gpuAtMost ? "at most " : "") + formatMs(trace.ms(f->gpuBusy)));

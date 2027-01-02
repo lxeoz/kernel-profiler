@@ -7,7 +7,7 @@ namespace kprof::gui::timeline
 {
 std::string processName(const Trace& trace, uint32_t process);      // "game.exe"
 std::string processTitle(const Trace& trace, uint32_t process);     // "game.exe (1234)"
-std::string threadName(const Trace& trace, uint32_t thread);        // its name, or "Thread 1234"
+std::string threadName(const Trace& trace, uint32_t thread);        // its name, or "Thread 1234 (nvwgf2um.dll)"
 std::string threadTitle(const Trace& trace, uint32_t thread);       // "RenderThread (1234), game.exe"
 std::string_view waitText(uint8_t reason);                          // "a timer"; completes "Waiting for …"
 std::string rangeText(const Trace& trace, TimeRange range);          // "2.881000–2.903500 s", for copying
@@ -28,6 +28,7 @@ struct TooltipContext
 void describeRun(const TooltipContext& c, uint32_t run);
 // A gap of a thread at that time: waiting, or ready without a CPU. next = the run that ends it.
 void describeGap(const TooltipContext& c, const LaneInterval& gap, int64_t time);
+void describePriorities(const Trace& trace, uint32_t thread);      // what was set while recording, if anything
 void describeInterrupt(const TooltipContext& c, uint32_t interrupt);
 void describePacket(const TooltipContext& c, uint32_t packet);
 void describeIo(const TooltipContext& c, uint32_t io);

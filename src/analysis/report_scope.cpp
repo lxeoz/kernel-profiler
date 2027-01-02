@@ -10,7 +10,7 @@ namespace kprof
 namespace
 {
 constexpr std::string_view kSettings[] = { "os_version", "os_build", "cpu", "cpu_mhz", "logical_cpus", "shared_cores", "core_kinds", "l3_caches", "ram_mb", "gpu", "gpu_driver", "hags", "gpu_other", "game_mode", "vbs", "hvci", "power_plan",
-    "timer_resolution_ms", "display", "display_max_hz", "display_other", "capture_profile", "capture_mode", "capture_network", "capture_audio", "capture_pipelines", "capture_files", "capture_input", "capture_allocations", "sample_hz", "hardware_counters", "sampled_counter" };
+    "timer_resolution_ms", "display", "display_max_hz", "display_other", "capture_profile", "capture_mode", "capture_network", "capture_audio", "capture_pipelines", "capture_priorities", "capture_mmcss", "capture_files", "capture_input", "capture_allocations", "sample_hz", "hardware_counters", "sampled_counter" };
 
 constexpr size_t kTopPrograms = 8;
 constexpr double kTopProgramShare = 0.01;       // the least share of the CPU to be one of them

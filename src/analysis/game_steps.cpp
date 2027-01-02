@@ -88,4 +88,29 @@ std::string gamePartsText(const Trace& trace, const SlowFrame& slow)
         text += std::format("{}{} {} (usually {})", text.empty() ? "" : ", ", kInSentence[part], timeText(trace, times[part]), timeText(trace, usual[part]));
     return "What the game says of this frame: " + text + ".";
 }
+
+std::string gamePartsText(const Trace& trace, uint32_t process, std::span<const uint32_t> frames)
+{
+    constexpr size_t kFewest = 3;
+    constexpr double kLonger = 1.25, kLeastMs = 0.5;
+    const GameSteps steps(trace, process);
+    if (!steps.known()) return {};
+    std::array<std::vector<int64_t>, (size_t)GamePart::Count> all;
+    for (const uint32_t frame : frames)
+    {
+        const PartTimes times = steps.of(trace.graphics.frames[frame]);
+        for (size_t part = 0; part < times.size(); ++part) if (times[part] >= 0) all[part].push_back(times[part]);
+    }
+    std::string text;
+    for (size_t part = 0; part < all.size(); ++part)
+    {
+        if (all[part].size() < kFewest || all[part].size() * 2 < frames.size()) continue;
+        const int64_t usual = steps.usual()[part];
+        const auto middle = all[part].begin() + (ptrdiff_t)((all[part].size() - 1) / 2);
+        std::ranges::nth_element(all[part], middle);
+        if ((double)*middle < kLonger * (double)usual || trace.ms(*middle - usual) < kLeastMs) continue;
+        text += std::format("{}{} {} (usually {})", text.empty() ? "" : ", ", kInSentence[part], timeText(trace, *middle), timeText(trace, usual));
+    }
+    return text.empty() ? text : "What the game itself says of the typical one of these frames: " + text + ".";
+}
 }

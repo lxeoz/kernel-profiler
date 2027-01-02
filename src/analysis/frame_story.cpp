@@ -8,6 +8,7 @@
 #include "analysis/game_steps.h"
 #include "analysis/idle_states.h"
 #include "analysis/system_notes.h"
+#include "analysis/thread_use.h"
 #include "base/text.h"
 
 #include <algorithm>
@@ -22,25 +23,10 @@ namespace
 {
 constexpr size_t kMaxFunctions = 5;
 constexpr ptrdiff_t kMaxUnexplainedSteps = 3;
+constexpr int64_t kWorthTelling = 20;       // with less than one part in this many of the delay, a cause is only noise next to the main one
 
-std::string_view reasonText(UnknownReason reason)
-{
-    switch (reason)
-    {
-    case UnknownReason::NoRuns:         return "it does not run again before the capture ends";
-    case UnknownReason::MissingWake:    return "what woke it was not recorded";
-    case UnknownReason::LostSwitch:     return "how it left the CPU was not recorded";
-    case UnknownReason::Contradictory:  return "the recorded events contradict each other";
-    case UnknownReason::Cycle:          return "the chain of waits leads back to a thread that was already waiting";
-    case UnknownReason::TooDeep:        return "the chain of waits is too long to follow";
-    case UnknownReason::UnknownSignal:  return "a driver woke it, and that does not say what was behind it";
-    case UnknownReason::NoOccupant:     return "it was ready to run, but what its CPU was doing was not recorded";
-    case UnknownReason::NotSubmitted:   return "it was waiting before the disk or GPU work had even been requested";
-    case UnknownReason::NoGpuData:      return "there is no GPU data for that moment";
-    case UnknownReason::None:           break;
-    }
-    return "the capture does not say why";
-}
+// What a wait that is only a consequence was for.
+std::string_view nextTurn(const FrameCause& cause) { return cause.what == SegmentKind::Vsync ? "refresh of the screen" : "turn of the frame limiter"; }
 
 std::vector<std::string> stackNames(const Trace& trace, int32_t stack, FrameNamer& namer)
 {
@@ -76,10 +62,12 @@ public:
         const FrameCause& cause = slow_.causes[index];
         CauseStory story{ .cause = index };
         story.title = causeTitle(cause, presenter_);
+        story.meaning = causeMeaning(cause, presenter_, splitByThread(trace_, cause.threads).several);
+        if (const std::string split = threadSplitText(trace_, cause); !split.empty()) story.split = std::format("By thread: {}.", split);
         story.summary = cause.typical * 50 < cause.total
             ? std::format("{} that a normal frame does not have.", timeText(trace_, cause.excess))
             : std::format("{} instead of the usual {}: {} more.", timeText(trace_, cause.total), timeText(trace_, cause.typical), timeText(trace_, cause.excess));
-        if (cause.induced) story.summary += " It follows from the rest: a frame that is already late has to wait for the next " + std::string(cause.what == SegmentKind::Vsync ? "refresh of the screen." : "turn of the frame limiter.");
+        if (cause.induced) story.summary += " It follows from the rest: a frame that is already late has to wait for the next " + std::string(nextTurn(cause)) + ".";
         story.work = workText(trace_, cause.work);
         if (cause.segments.empty()) return story;
 
@@ -104,7 +92,9 @@ public:
     {
         const FrameCause& cause = slow_.unexplained;
         CauseStory story{ .title = "Unexplained" };
+        story.meaning = causeMeaning(cause, presenter_);
         story.summary = timeText(trace_, cause.excess) + " that the capture cannot account for.";
+        if (const std::string reason = unexplainedReason(trace_, { &slow_, 1 }); !reason.empty()) story.summary += " " + reason;
         for (uint32_t i : cause.segments)
         {
             const ChainSegment& s = chain_.segments[i];
@@ -114,7 +104,7 @@ public:
             StoryStep step = stepAt({ &i, 1 });
             step.waitedIn = waitStack(s.run);
             step.text = std::format("{} was stopped for {}{}: {}.", threadSubject(trace_, home_, s.thread, true), timeText(trace_, length(i)),
-                placeText(step.waitedIn), reasonText(s.reason));
+                placeText(step.waitedIn), unknownReasonText(trace_, s));
             story.steps.push_back(std::move(step));
         }
         return story;
@@ -173,6 +163,13 @@ private:
         return next != runs.end() && schedule.runs[*next].wake == wake ? *next : kNoIndex;
     }
 
+    // Who had the CPU: one thread, or several with the part of each.
+    std::string takers(const FrameCause& cause) const
+    {
+        const ThreadSplit split = splitByThread(trace_, cause.threads);
+        return split.several ? threadsText(trace_, home_, cause.process, split) : threadSubject(trace_, home_, cause.thread, false);
+    }
+
     StoryStep stepAt(std::span<const uint32_t> segments) const
     {
         const ChainSegment& longest = chain_.segments[segments[0]];
@@ -200,6 +197,20 @@ private:
         return seen.size();
     }
 
+    // The priorities that a thread without a CPU and the one that had it were running at. Empty if they are not known.
+    std::string prioritiesText(const ChainSegment& ready) const
+    {
+        const auto& all = trace_.schedule.runs;
+        const auto runs = trace_.schedule.ofThread(ready.thread);
+        const auto next = std::ranges::partition_point(runs, [&](uint32_t i) { return all[i].t0 < ready.t1; });
+        // A thread that lost its CPU did it with the priority that it had there. One that was waiting got its own when it was woken.
+        const uint32_t own = next != runs.begin() && all[*std::prev(next)].end == RunEnd::Preempted ? *std::prev(next) : next != runs.end() ? *next : kNoIndex;
+        const auto mine = priorityOf(trace_, own), other = priorityOf(trace_, ready.run);
+        if (!mine || !other) return {};
+        return *mine == *other ? std::format("Both had priority {}, and threads of equal priority take turns", *mine)
+            : std::format("Its priority was {}, and that of the thread with the CPU {}", *mine, *other);
+    }
+
     // segments: those of the cause in one thread, longest first. ticks: the sum of their lengths.
     StoryStep lastStep(const FrameCause& cause, std::span<const uint32_t> segments, int64_t ticks) const
     {
@@ -218,8 +229,8 @@ private:
         }
         case SegmentKind::Ready:
         {
-            int64_t idle = 0;
-            for (uint32_t i : segments) idle += chain_.segments[i].idleElsewhere;
+            int64_t idle = 0, forbidden = 0;
+            for (uint32_t i : segments) idle += chain_.segments[i].idleElsewhere, forbidden += chain_.segments[i].idleForbidden;
             if (longest.yielded)
             {
                 step.text = segments.size() > 1 ? std::format("{} was waiting in a loop and let others use its CPU {} times, {} in total.", who, segments.size(), lasted)
@@ -230,10 +241,14 @@ private:
                 step.text = std::format("{} was ready to run for {}, but its CPU was idle and took that long to let it in.", who, lasted);
             else
             {
-                step.text = std::format("{} was ready to run, but {} kept its CPU busy for {}.", who, threadSubject(trace_, home_, cause.thread, false), lasted);
+                step.text = std::format("{} was ready to run, but {} kept its CPU busy for {}.", who, takers(cause), lasted);
                 step.thread = cause.thread;
-                // The capture does not say which CPUs the thread is allowed to use, so this is only a hint.
-                if (idle * 2 > ticks) step.detail = "Another CPU was idle meanwhile, but the capture does not say whether the thread was allowed to use it";
+                step.detail = prioritiesText(longest);
+                const char* other = nullptr;
+                if (idle * 2 > ticks) other = longest.affinityKnown ? "Another CPU that its affinity allows was idle meanwhile"
+                    : "Another CPU was idle meanwhile, but the capture does not say whether the thread was allowed to use it";       // only a hint
+                else if (forbidden * 2 > ticks) other = "Another CPU was idle meanwhile, but the affinity of this thread does not allow it";
+                if (other) step.detail += (step.detail.empty() ? "" : " · ") + std::string(other);
             }
             setCpu(step, segments, runCpu);
             if (const uint32_t state = longest.run < trace_.schedule.runs.size() ? trace_.schedule.runs[longest.run].idleState : 0u; state && cause.category == CauseCategory::SchedulerDelay)
@@ -370,19 +385,32 @@ FrameStory frameStory(const Trace& trace, const SlowFrame& slow, FrameNamer& nam
     const bool explained = main && slow.category != CauseCategory::Unknown;
     if (explained)
     {
-        const std::string phrase = causePhrase(trace, presenterOf(trace, slow), *main, namer, false, filesText(trace, filesOf(trace, slow.chain, main->segments)));
+        const std::string phrase = causePhrase(trace, presenterOf(trace, slow), *main, namer, filesText(trace, filesOf(trace, slow.chain, main->segments)));
         // Other parts of the frame may have been shorter than usual, and then the cause takes more than the whole delay.
         story.summary = main->excess > slow.excess
             ? std::format("{} {}, {} more than usual: the rest of the frame made up for {} of it.", slow.conclusive() ? "It comes from" : "It seems to come from",
                 phrase, timeText(trace, main->excess), timeText(trace, main->excess - slow.excess))
             : std::format("{} of the delay {} {}.", timeText(trace, main->excess), slow.conclusive() ? "went to" : "seem to have gone to", phrase);
     }
-    else story.summary = "The capture does not show what caused most of this delay.";
+    else if (isMostlyUnexplained(slow)) story.summary = "The capture does not show what caused most of this delay.";
+    else
+    {
+        // Most of it is explained, but no cause took more than what is not.
+        const std::string phrase = causePhrase(trace, presenterOf(trace, slow), *main, namer, filesText(trace, filesOf(trace, slow.chain, main->segments)));
+        story.summary = std::format("Several causes add up, and none of them took most of this delay. {} went to {}, and {} are not explained.",
+            timeText(trace, lostTo(slow, *main)), phrase, timeText(trace, lostTo(slow, slow.unexplained)));
+    }
+    if (explained)
+        for (const FrameCause& cause : slow.causes)
+            if (cause.induced && cause.excess * kWorthTelling >= slow.excess)
+                story.summary += std::format(" The frame was late because of that, so it also had to wait {} more for the next {}.", timeText(trace, cause.excess), nextTurn(cause));
     if (explained && main->work.cause != WorkCause::Unknown) story.summary += std::format(" {}.", workTitle(main->work.cause));
 
     if (slow.doubts & kUnexplained)
-        story.doubts.push_back(slow.unexplained.excess >= slow.excess ? std::string("None of the delay is explained.")
-            : std::format("{} of the {} of delay are unexplained.", timeText(trace, slow.unexplained.excess), timeText(trace, slow.excess)));
+    {
+        const int64_t unexplained = lostTo(slow, slow.unexplained);
+        story.doubts.push_back(unexplained >= slow.excess ? std::string("None of the delay is explained.") : std::format("{} of the {} of delay are unexplained.", timeText(trace, unexplained), timeText(trace, slow.excess)));
+    }
     if (slow.doubts & kLostEvents) story.doubts.emplace_back("Part of the recording is missing, and may be missing from this chain.");
     if (slow.doubts & kFewReferences)
         story.doubts.push_back(std::format("Only {} around it to compare with.", countText(slow.references, "normal frame", "normal frames")));
@@ -396,8 +424,7 @@ FrameStory frameStory(const Trace& trace, const SlowFrame& slow, FrameNamer& nam
 
     StackReader reader(trace, namer);
     const StoryTeller teller(trace, slow, namer, reader);
-    // With less than this, a cause is only noise next to the main one.
-    const int64_t worthTelling = std::max<int64_t>(slow.excess / 20, 1);
+    const int64_t worthTelling = std::max<int64_t>(slow.excess / kWorthTelling, 1);
     for (uint32_t i = 0; i < slow.causes.size(); ++i)
         if (i == 0 || slow.causes[i].excess >= worthTelling) story.causes.push_back(teller.tell(i));
     if (slow.unexplained.excess >= worthTelling)

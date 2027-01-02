@@ -20,6 +20,18 @@ bool beginPage(const char* id, float width)
     return shown;
 }
 
+void selectWholeFrame(const ViewContext& context, const FrameWindow& window)
+{
+    context.select([frame = window.frame, range = TimeRange{ window.t0, window.t1 }, process = context.trace().graphics.frames[window.frame].process](Selection& s) {
+        s.frame = frame;
+        s.range = range;
+        s.process = process;
+        s.thread.reset();
+        s.cpu.reset();
+        s.function.reset();
+    });
+}
+
 float doubtTagWidth(std::string_view label)
 {
     ImGui::PushFont(nullptr, kSmallSize);

@@ -2,6 +2,7 @@
 #include "analysis/cpu_usage.h"
 #include "analysis/diagnosis_text.h"
 #include "analysis/known_software.h"
+#include "analysis/process_label.h"
 #include "analysis/program_choice.h"
 #include "base/text.h"
 
@@ -17,12 +18,12 @@ constexpr std::string_view kKeys[] = {
     "shaders", "garbage_collection", "memory_work", "overlay", "security_scan",
     "own_work", "own_thread", "other_program", "background_cpu", "own_threads_cpu", "slow_wakeup", "driver",
     "disk", "paged_memory", "gpu_work", "gpu_shared", "video_memory_wait", "sleep", "missed_refresh", "yielding", "unexplained", "many_causes",
-    "marked", "program_event", "low_memory", "video_memory", "heat", "firmware_limit", "slow_gpu", "shared_core", "cpu_moves", "cpu_full", "other_traffic", "incoming_gap", "audio_dropouts", "graphics_card",
-    "gpu_limit", "cpu_limit", "limiter", "vsync", "no_single_limit", "frame_generation", "uneven_motion", "never_shown", "through_desktop", "refresh_rate",
-    "lost_events", "no_threads", "missing_names", "loading_names", "short_capture", "profiler" };
+    "slow_group", "marked", "program_event", "not_in_front", "low_memory", "video_memory", "heat", "firmware_limit", "slow_gpu", "shared_core", "cpu_moves", "cpu_full", "other_traffic", "incoming_gap", "audio_dropouts", "graphics_card",
+    "gpu_limit", "cpu_limit", "limiter", "vsync", "no_single_limit", "pace_drop", "frame_generation", "uneven_motion", "never_shown", "through_desktop", "refresh_rate",
+    "lost_events", "no_threads", "missing_names", "loading_names", "short_capture", "recording_cost", "profiler" };
 static_assert(std::size(kKeys) == (size_t)FindingKind::Count);
 
-constexpr FindingRule kGameRules[] = { findUnevenMotion, findPace, findPcEvents, findSystemTroubles, findFullCpu, findSharedCore, findCpuMoves, findNetwork, findAudio,
+constexpr FindingRule kGameRules[] = { findUnevenMotion, findPaceDrops, findSlowGroups, findNotInFront, findPace, findPcEvents, findSystemTroubles, findFullCpu, findSharedCore, findCpuMoves, findNetwork, findAudio,
     findGraphicsCard, findRefreshRate, findFrameGeneration, findNeverShown, findDisplayPath };
 
 // The unexplained time and the many small causes put together also hurt, but neither is one cause.
@@ -56,9 +57,12 @@ void addHeadline(const FindingInput& in, Findings& findings)
     std::string apart = study.stats.gaps ? std::format(" Apart from that, {} longer than {:.0f} s: loading, a menu or a hidden window, but it can also be a freeze.",
         study.stats.gaps == 1 ? "there was a pause" : std::format("there were {} pauses", study.stats.gaps), FrameBlameOptions{}.pauseMs / 1000) : "";
     if (!study.notCounted.empty()) apart += " " + study.notCounted;
-    int64_t lost = 0;
+    if (const size_t away = study.stats.away)
+        apart += std::format(" {} drawn while another program was in front of the game {} not counted.", countText(away, "frame", "frames"), away == 1 ? "is" : "are");
     const std::vector<SlowFrame>& slow = study.frames().slow;
-    for (const SlowFrame& frame : slow) lost += frame.excess;
+    const int64_t lost = timeLost(study.frames());
+    if (const auto away = std::ranges::find(findings.list, FindingKind::NotInFront, &Finding::kind); away != findings.list.end() && away->frames)
+        apart += std::format(" {} of the slow frames came while another program was in front of the game.", away->frames == slow.size() ? "All" : std::to_string(away->frames));
     const std::string slowText = std::format("{} lost {}, {} of the time measured", countText(slow.size(), "slow frame", "slow frames"), timeText(in.trace, lost),
         shareText(in.trace.ms(lost), in.measuredMs()));
     if (const size_t hurt = findings.count(FindingTone::Hurts))
@@ -74,7 +78,8 @@ void addHeadline(const FindingInput& in, Findings& findings)
     }
     // Uneven motion costs no time, but it is seen.
     const MotionCheck& motion = study.motion;
-    findings.title = motion.uneven ? "Steady frames, but uneven motion on the screen" : "Nothing important found";
+    const bool dropped = std::ranges::contains(findings.list, FindingKind::PaceDrop, &Finding::kind);
+    findings.title = dropped ? "No slow frames that matter, but the frame rate dropped for a while" : motion.uneven ? "Steady frames, but uneven motion on the screen" : "Nothing important found";
     findings.summary = measured + (slow.empty() ? " " + noSlowFramesText() : " " + slowText + ": too little to notice.")
         + (motion.uneven ? std::format(" But during {:.0f} s many of them were seen too soon or too late.", motion.unevenSeconds) : "")
         + " This only speaks of what happened while recording." + apart;
@@ -112,9 +117,8 @@ MainCause mainCauseOf(std::span<const Finding> costs, const SequenceBlame& blame
 {
     // With a smaller share, or with another cause close behind, calling it the main one would be a matter of chance.
     constexpr double kLeadShare = 0.25, kLeadOverNext = 1.5, kMost = 0.5;
-    int64_t lost = 0;
-    for (const SlowFrame& slow : blame.slow) lost += slow.excess;
-    const double unexplained = lost > 0 ? std::min((double)blame.unexplained / (double)lost, 1.0) : 0;
+    const int64_t lost = timeLost(blame);
+    const double unexplained = lost > 0 ? (double)blame.unexplained / (double)lost : 0;
     const auto ofTime = [](double share) { return shareText(share, 1) + " of the time lost"; };
 
     const auto first = std::ranges::find_if(costs, isCause);
@@ -155,8 +159,9 @@ std::string FindingInput::settingOr(std::string_view key, std::string_view other
 std::string programName(const Trace& trace, uint32_t process)
 {
     if (process >= trace.processes.size()) return "an unknown program";
-    const std::string& name = trace.processes[process].name;
-    return withLabel(name, knownProcess(name));
+    const Process& p = trace.processes[process];
+    const Known* known = knownProcess(p.name);
+    return known ? withLabel(p.name, known) : processLabel(p);
 }
 
 bool isWindowsItself(const Trace& trace, uint32_t process)

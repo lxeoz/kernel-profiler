@@ -1,3 +1,4 @@
+#include "base/version.h"
 #include "cli/capture_commands.h"
 #include "cli/pack_command.h"
 #include "cli/recording_service.h"
@@ -24,8 +25,11 @@ struct Utf8Console
     ~Utf8Console() { if (previous) SetConsoleOutputCP(previous); }
 };
 
-Result<ExitCode> recordAnd(const Options& options, Result<void> (*next)(const Options&))
+Result<ExitCode> recordAnd(Options options, Result<void> (*next)(const Options&))
 {
+    auto trace = chooseTrace(options);
+    if (!trace) return std::unexpected(trace.error());
+    options.trace = std::move(*trace);
     auto recorded = record(options);
     if (!recorded) return std::unexpected(recorded.error());
     if (next && !recorded->mustExit)
@@ -39,6 +43,7 @@ Result<ExitCode> execute(const Options& options)
     switch (options.command)
     {
     case Command::Help:    printf("%s", usageText()); return kOk;
+    case Command::Version: printf("Kernel Profiler %s\n", kProgramVersion); return kOk;
     case Command::Run:     return recordAnd(options, report);
     case Command::Record:  return recordAnd(options, nullptr);
     case Command::Watch:   return code(watch(options));

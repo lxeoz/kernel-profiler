@@ -9,9 +9,11 @@ namespace kprof
 {
 namespace
 {
-// An event of its own for the windows: a reader that does not know it skips it.
+// Events of their own for the windows and the services: a reader that does not know them skips them.
 constexpr EVENT_DESCRIPTOR kEnvironmentEvent = { 1, 0, 0, TRACE_LEVEL_INFORMATION, 0, 0, 1 };
 constexpr EVENT_DESCRIPTOR kWindowsEvent = { 2, 0, 0, TRACE_LEVEL_INFORMATION, 0, 0, 1 };
+constexpr EVENT_DESCRIPTOR kServicesEvent = { 3, 0, 0, TRACE_LEVEL_INFORMATION, 0, 0, 1 };
+constexpr size_t kMostServices = 30'000;        // bytes in each event, which cannot have more than 64 KB
 
 struct Registration
 {
@@ -23,7 +25,7 @@ struct Registration
     ~Registration() { if (status == ERROR_SUCCESS) EventUnregister(handle); }
 };
 
-ULONG write(TRACEHANDLE session, const EVENT_DESCRIPTOR& event, const std::string& text)
+ULONG write(TRACEHANDLE session, const EVENT_DESCRIPTOR& event, std::string_view text)
 {
     Registration provider;
     if (provider.status != ERROR_SUCCESS) return provider.status;
@@ -42,5 +44,18 @@ ULONG writeWindows(TRACEHANDLE session)
 {
     const std::string windows = serializeWindows(queryWindows());
     return windows.empty() ? ERROR_SUCCESS : write(session, kWindowsEvent, windows);
+}
+
+ULONG writeServices(TRACEHANDLE session, std::string_view services)
+{
+    while (!services.empty())
+    {
+        // Whole lines: each event is read on its own.
+        const size_t cut = services.size() <= kMostServices ? services.size() : services.rfind('\n', kMostServices - 1) + 1;
+        if (!cut) return ERROR_INVALID_DATA;
+        if (ULONG s = write(session, kServicesEvent, services.substr(0, cut)); s != ERROR_SUCCESS) return s;
+        services.remove_prefix(cut);
+    }
+    return ERROR_SUCCESS;
 }
 }

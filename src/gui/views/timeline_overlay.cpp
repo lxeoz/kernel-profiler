@@ -48,8 +48,10 @@ FramePath makePath(const WakeChain* chain, const SlowFrame* slow)
     if (!chain) return path;
     path.culprits.resize(chain->segments.size());
     if (!slow || slow->causes.empty()) return path;
+    // What is not explained is not marked, but it can be larger than all the causes, and then none of them made the frame slow.
+    const int64_t largest = slow->category == CauseCategory::Unknown ? std::max(slow->causes[0].excess, slow->unexplained.excess) : slow->causes[0].excess;
     for (const FrameCause& cause : slow->causes)
-        if (!cause.induced && (double)cause.excess >= kRelevantCause * (double)slow->causes[0].excess)
+        if (!cause.induced && (double)cause.excess >= kRelevantCause * (double)largest)
             for (uint32_t segment : cause.segments)
                 if (segment < path.culprits.size()) path.culprits[segment] = true;
     return path;

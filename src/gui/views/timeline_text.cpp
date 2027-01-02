@@ -2,13 +2,16 @@
 #include "analysis/audio_use.h"
 #include "analysis/cause_evidence.h"
 #include "analysis/cpu_layout.h"
+#include "analysis/culprit_names.h"
 #include "analysis/diagnosis_text.h"
 #include "analysis/file_costs.h"
 #include "analysis/idle_states.h"
 #include "analysis/frame_text.h"
 #include "analysis/pc_use.h"
 #include "analysis/pipeline_use.h"
+#include "analysis/process_label.h"
 #include "analysis/system_notes.h"
+#include "analysis/thread_use.h"
 #include "base/text.h"
 #include "gui/widgets.h"
 
@@ -84,6 +87,15 @@ std::string occupantText(const TooltipContext& c, uint32_t cpu, int64_t time)
     return there ? threadTitle(c.trace, c.trace.schedule.runs[there->item].thread) : "idle";
 }
 
+// Who got the CPU when the thread of that run left it: "audiodg (12), audiodg.exe, with priority 15". Empty if not known.
+std::string takerText(const Trace& trace, uint32_t run)
+{
+    const uint32_t taker = takerOf(trace, run);
+    if (taker == kNoIndex) return {};
+    const auto priority = priorityOf(trace, taker);
+    return threadTitle(trace, trace.schedule.runs[taker].thread) + (priority ? std::format(", with priority {}", *priority) : "");
+}
+
 void describeEnd(const TooltipContext& c, uint32_t index)
 {
     const Run& run = c.trace.schedule.runs[index];
@@ -92,9 +104,11 @@ void describeEnd(const TooltipContext& c, uint32_t index)
     case RunEnd::Waiting: fact("Then", "waited for " + std::string(waitText(run.waitReason))); break;
     case RunEnd::Terminated: fact("Then", "the thread ended"); break;
     case RunEnd::Preempted:
-        fact("Then", "lost the CPU to " + (index + 1 < c.trace.schedule.runs.size() && c.trace.schedule.runs[index + 1].cpu == run.cpu
-            ? threadTitle(c.trace, c.trace.schedule.runs[index + 1].thread) : std::string("another thread")));
+    {
+        const std::string taker = takerText(c.trace, index);
+        fact("Then", taker.empty() ? "had to leave the CPU" : "lost the CPU to " + taker);
         break;
+    }
     case RunEnd::Yielded: fact("Then", "offered its CPU to other threads, as a loop that waits does"); break;
     case RunEnd::Unknown: return;
     }
@@ -105,27 +119,28 @@ void describeEnd(const TooltipContext& c, uint32_t index)
 
 std::string processName(const Trace& trace, uint32_t process)
 {
-    return process < trace.processes.size() ? trace.processes[process].name : std::string("Unknown process");
+    return process < trace.processes.size() ? processLabel(trace.processes[process]) : std::string("Unknown process");
 }
 
 std::string processTitle(const Trace& trace, uint32_t process)
 {
-    return process < trace.processes.size() ? std::format("{} ({})", trace.processes[process].name, trace.processes[process].pid) : std::string("Unknown process");
+    return process < trace.processes.size() ? processLabelWithPid(trace.processes[process]) : std::string("Unknown process");
 }
 
 std::string threadName(const Trace& trace, uint32_t thread)
 {
     if (thread >= trace.threads.size() || trace.threads[thread].tid == UINT32_MAX) return "Unknown thread";
     const Thread& t = trace.threads[thread];
-    return t.name.empty() ? "Thread " + std::to_string(t.tid) : t.name;
+    return (t.name.empty() ? "Thread " : "") + threadLabel(trace, thread);
 }
 
 std::string threadTitle(const Trace& trace, uint32_t thread)
 {
     if (thread >= trace.threads.size() || trace.threads[thread].tid == UINT32_MAX) return "Unknown thread";
     const Thread& t = trace.threads[thread];
-    if (t.process < trace.processes.size() && trace.processes[t.process].pid == 0) return "Idle";
-    return (t.name.empty() ? "Thread " + std::to_string(t.tid) : std::format("{} ({})", t.name, t.tid)) + ", " + processName(trace, t.process);
+    if (!t.tid) return "Idle";
+    if (isDriverWork(trace, thread)) return std::format("Driver work ({})", t.name.empty() ? "DPCs" : t.name);
+    return (t.name.empty() ? "Thread " + threadLabel(trace, thread) : std::format("{} ({})", t.name, t.tid)) + ", " + processName(trace, t.process);
 }
 
 // Values of KWAIT_REASON. The ones that mean the same to a user share a text.
@@ -202,7 +217,8 @@ std::string segmentText(const Trace& trace, const ChainSegment& s, FrameNamer& n
     case SegmentKind::Ready:
         if (s.yielded) return finish("waiting in a loop");
         if (s.occupant >= trace.threads.size()) return finish("ready, without a CPU");
-        if (trace.processes[trace.threads[s.occupant].process].pid == 0) return finish("ready, its CPU idle");
+        if (!trace.threads[s.occupant].tid) return finish("ready, its CPU idle");
+        if (isDriverWork(trace, s.occupant)) return finish("ready, CPU taken by driver work");
         return finish("ready, CPU taken by " + (trace.threads[s.occupant].name.empty() ? "" : trace.threads[s.occupant].name + " of ") + processName(trace, trace.threads[s.occupant].process));
     case SegmentKind::Disk: return finish("disk" + ofFile(trace, s.io));
     case SegmentKind::FileCall: return finish(s.call < trace.fileCalls.size() ? std::string(callText(trace.fileCalls[s.call].kind)) + " " + fileTitle(trace, trace.fileCalls[s.call].file) : "waiting for a file");
@@ -249,7 +265,7 @@ void describeRun(const TooltipContext& c, uint32_t index)
     if (const std::string what = cpuText(trace, run.cpu); !what.empty()) fact("Kind of CPU", what);
     if (run.cpu < c.lanes.processor.cpus.size())
         if (const auto speed = c.lanes.processor.cpus[run.cpu].at(run.t0)) fact("CPU speed", std::format("{}, on average around then", speedText(trace, run.cpu, *speed)));
-    fact("Priority", std::to_string(run.priority));
+    if (const auto priority = priorityOf(trace, index)) fact("Priority", std::to_string(*priority));
     fact("From", formatTime(trace, run.t0));
     if (run.wake < trace.schedule.wakes.size())
     {
@@ -275,9 +291,13 @@ void describeGap(const TooltipContext& c, const LaneInterval& gap, int64_t time)
     {
         fact("Ready for", length + ", without getting a CPU");
         if (std::string occupant = occupantText(c, next.cpu, time); !occupant.empty()) fact(std::format("CPU {}", next.cpu).c_str(), occupant);
-        fact("Priority", std::to_string(next.priority));
+        if (const auto priority = priorityOf(trace, gap.item)) fact("Priority", std::to_string(*priority));
         if (ends && next.wake < trace.schedule.wakes.size()) fact("Woken by", wakerText(c, trace.schedule.wakes[next.wake]));
-        else if (before != kNoIndex && trace.schedule.runs[before].end == RunEnd::Preempted) fact("Because", "another thread took its CPU");
+        else if (before != kNoIndex && trace.schedule.runs[before].end == RunEnd::Preempted)
+        {
+            const std::string taker = takerText(trace, before);
+            fact("Because", taker.empty() ? "it had to leave its CPU" : std::format("CPU {} went to {}", trace.schedule.runs[before].cpu, taker));
+        }
         else if (before != kNoIndex && trace.schedule.runs[before].end == RunEnd::Yielded) fact("Because", "it offered its CPU to other threads");
         return;
     }
@@ -286,6 +306,11 @@ void describeGap(const TooltipContext& c, const LaneInterval& gap, int64_t time)
     if (!ends) return;
     waitedIn(c, next.stack);
     if (next.wake < trace.schedule.wakes.size()) fact("Woken by", wakerText(c, trace.schedule.wakes[next.wake]));
+}
+
+void describePriorities(const Trace& trace, uint32_t thread)
+{
+    for (const std::string& line : prioritiesSetText(trace, thread)) text(line);
 }
 
 void describeInterrupt(const TooltipContext& c, uint32_t index)
@@ -431,13 +456,15 @@ void describeFrame(const TooltipContext& c, const FrameWindow& window, const Slo
     case FrameVerdict::Normal: fact("Verdict", std::format("Normal: {} is usual around it", formatDuration(trace, window.median))); break;
     case FrameVerdict::Pause: fact("Verdict", "Pause: too long to be a stutter (loading, a menu, a hidden window…)"); break;
     case FrameVerdict::Idle: fact("Verdict", "Not a stutter: this program only draws when something changes"); break;
+    case FrameVerdict::Away: fact("Verdict", "Not counted: another program was in front of the game"); break;
     case FrameVerdict::NotJudged: fact("Verdict", "Not judged: there are too few frames around it"); break;
     }
-    if (explanation && !explanation->causes.empty())
+    if (explanation && explanation->category == CauseCategory::Unknown) fact("Main cause", noCauseTitle(*explanation));
+    else if (explanation && !explanation->causes.empty())
     {
         const FrameCause& cause = explanation->causes[0];
         fact("Main cause", std::format("{}, {}", causeTitle(cause.category, cause.what), formatDuration(trace, cause.excess)));
-        if (std::string who = culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, c.names); !who.empty()) fact("Culprit", who);
+        if (std::string who = culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, c.names); !who.empty()) fact("Who or what", who);
         if (!explanation->conclusive()) fact("Doubts", doubtsText(explanation->doubts));
     }
     fact("Presented by", threadName(trace, frame.thread));

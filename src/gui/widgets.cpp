@@ -572,7 +572,7 @@ void setupColumn(const char* title, float width, ImGuiTableColumnFlags flags)
     ImGui::TableSetupColumn(title, flags | (width > 0 ? ImGuiTableColumnFlags_WidthFixed : ImGuiTableColumnFlags_WidthStretch), width > 0 ? px(width) : 0);
 }
 
-void tableHeaders()
+void tableHeaders(const std::vector<ColumnHelp>& help)
 {
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
     ImDrawList* list = ImGui::GetWindowDrawList();
@@ -586,6 +586,7 @@ void tableHeaders()
         const ImGuiTableColumnFlags flags = ImGui::TableGetColumnFlags(i);
         const bool sorted = flags & ImGuiTableColumnFlags_IsSorted;
         const ImVec2 at = ImGui::GetCursorScreenPos();
+        const std::string_view title(name, ImGui::FindRenderedTextEnd(name));
         const float room = ImGui::GetContentRegionAvail().x, width = ImGui::CalcTextSize(name, nullptr, true).x;
         ImGui::PushID(i);
         // ImGui handles the clicks, but its text and arrow are hidden: the arrow is not aligned with the text, so both are drawn below.
@@ -596,11 +597,22 @@ void tableHeaders()
         ImGui::PopItemFlag();
         ImGui::PopStyleColor();
         ImGui::PopID();
+        const auto about = std::ranges::find(help, i, &ColumnHelp::column);
+        // A title without room for it goes first in the tooltip. This replaces the one of ImGui, whose text is hidden too.
+        if (const bool cut = width + (sorted ? arrow * 2 : 0) > room; (cut || about != help.end()) && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, 0))
+        {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40);
+            if (cut) text(title);
+            if (about != help.end()) text(about->text);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
         const bool number = flags & kNumeric;
         const ImU32 color = sorted ? palette().text : palette().muted;
         // The title of a numeric column is right-aligned with its figures, so the arrow goes before it.
         const float x = number ? std::max(at.x + room - width, at.x) : at.x;
-        clippedText(list, { x, at.y }, std::max(at.x + room - x, 0.0f) + 1, color, std::string_view(name, ImGui::FindRenderedTextEnd(name)));
+        clippedText(list, { x, at.y }, std::max(at.x + room - x, 0.0f) + 1, color, title);
+        if (about != help.end()) hintUnderline(list, { x, at.y }, { std::min(width, at.x + room - x), ImGui::GetTextLineHeight() });
         const float middle = number ? x - arrow / 2 - px(2) : x + width + arrow / 2 + px(2);
         if (sorted && width + arrow <= room) drawArrow(list, { middle, at.y + ImGui::GetTextLineHeight() / 2 }, true, color, !descending);
     }

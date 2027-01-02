@@ -1,3 +1,5 @@
+#include "analysis/culprit_names.h"
+#include "analysis/process_label.h"
 #include "analysis/work_change.h"
 #include "gui/views/copy_button.h"
 #include "gui/views/hardware_data.h"
@@ -14,6 +16,8 @@ constexpr const char* kPerCycleHelp = "Instructions per cycle: how much the proc
     "Modern ones can go beyond 3; well under 1 usually means that it is waiting for memory.";
 constexpr const char* kClockHelp = "The real speed of the clock while it was running, not the advertised one.";
 constexpr const char* kInstructionsHelp = "How much work the program did. Waiting in a loop also counts as work.";
+constexpr const char* kCacheHelp = "For every 1,000 instructions: how often the data was not in the cache and had to come from further away.";
+constexpr const char* kBranchHelp = "For every 1,000 instructions: how often the processor guessed wrong what came next and had to start over.";
 
 std::string figure(double value) { return std::format("{:.{}f}", value, value < 9.995 ? 2 : value < 99.95 ? 1 : 0); }
 std::string times(double value, double usual) { return usual > 0 ? std::format("{:.1f}×", value / usual) : std::string(); }
@@ -70,8 +74,8 @@ private:
         for (size_t i = 0; i < trace.counters.names.size(); ++i)
         {
             if ((int)i == roles.cycles || (int)i == roles.instructions) continue;
-            if ((int)i == roles.cacheMisses) extras.push_back({ i, "Cache misses", "For every 1,000 instructions: how often the data was not in the cache and had to come from further away." });
-            else if ((int)i == roles.branchMisses) extras.push_back({ i, "Branch misses", "For every 1,000 instructions: how often the processor guessed wrong what came next and had to start over." });
+            if ((int)i == roles.cacheMisses) extras.push_back({ i, "Cache misses", kCacheHelp });
+            else if ((int)i == roles.branchMisses) extras.push_back({ i, "Branch misses", kBranchHelp });
             else extras.push_back({ i, trace.counters.names[i], "For every 1,000 instructions." });
         }
         return extras;
@@ -119,7 +123,9 @@ private:
         setupColumn("Per cycle", 70, kNumeric);
         setupColumn("Clock", 75, kNumeric);
         for (const Extra& extra : extras) setupColumn((extra.title + " / 1,000").c_str(), 138, kNumeric);
-        tableHeaders();
+        std::vector<ColumnHelp> help{ { Running, "Running, without DPCs or ISRs." }, { Instructions, kInstructionsHelp }, { PerCycle, kPerCycleHelp }, { Clock, kClockHelp } };
+        for (size_t i = 0; i < extras.size(); ++i) help.push_back({ FirstExtra + (int)i, extras[i].help.c_str() });
+        tableHeaders(help);
         return columns;
     }
 
@@ -184,7 +190,11 @@ private:
         }
         const std::vector<Extra> extras = extrasOf(trace);
         if (!setupWorkTable(threads ? "threads" : "processes", threads ? "Thread" : "Process", threads ? "TID" : "PID", extras)) return;
-        auto nameOf = [&](const WorkRow& row) -> const std::string& { return threads ? trace.threads[row.index].name : trace.processes[row.index].name; };
+        auto nameOf = [&](const WorkRow& row) {
+            if (!threads) return processLabel(trace.processes[row.index]);
+            const std::string& name = trace.threads[row.index].name;
+            return name.empty() ? threadOrigin(trace, row.index) : name;
+        };
         auto idOf = [&](const WorkRow& row) { return threads ? trace.threads[row.index].tid : trace.processes[row.index].pid; };
         RowOrder& order = threads ? threadOrder_ : processOrder_;
         const auto& rows = order.sort(data.owners.size(), data_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
@@ -195,7 +205,7 @@ private:
         });
         auto cellsOf = [&](uint32_t row) {
             const WorkRow& owner = data.owners[row];
-            const std::string& name = nameOf(owner);
+            const std::string name = nameOf(owner);
             return workCells(trace, extras, owner, name.empty() ? "no name" : name, std::to_string(idOf(owner)));
         };
         copy_.table(context, rows, cellsOf);
@@ -279,7 +289,10 @@ private:
         setupColumn("Events", 140, ImGuiTableColumnFlags_DefaultSort | kNumeric);
         setupColumn("CPU time", 140, kNumeric);
         setupColumn("Samples", 80, kNumeric);
-        tableHeaders();
+        tableHeaders({
+            { Events, "Its part of all those that were sampled in the selection." },
+            { CpuShare, "Its part of the CPU time of the selection, to compare the events with." },
+            { Count, "How many of those events were sampled in it." } });
         const auto& rows = codeOrder_.sort(data.code.size(), data_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const EventCost &x = data.code[a], &y = data.code[b];
             return column == Function ? x.name <=> y.name : column == CpuShare ? x.cpuSamples <=> y.cpuSamples : x.events <=> y.events;
@@ -346,7 +359,15 @@ private:
         setupColumn("Clock", 80, kNumeric);
         setupColumn("Cache misses / 1,000", 150, kNumeric | (cache ? 0 : ImGuiTableColumnFlags_Disabled));
         setupColumn("Branch misses / 1,000", 155, kNumeric | (branch ? 0 : ImGuiTableColumnFlags_Disabled));
-        tableHeaders();
+        tableHeaders({
+            { Time, "When the program handed the frame over, from the start of the capture." },
+            { Length, "How long it took, from the frame before." },
+            { Work, "How much work the thread that presents did in the frame. Waiting in a loop also counts as work." },
+            { Usual, "Its instructions, compared with those of the usual frame." },
+            { Rate, kPerCycleHelp },
+            { Speed, kClockHelp },
+            { Cache, kCacheHelp },
+            { Branch, kBranchHelp } });
         const auto& rows = frameOrder_.sort(data.frames.size(), data_.generation(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const FrameWorkRow &x = data.frames[a], &y = data.frames[b];
             switch (column)

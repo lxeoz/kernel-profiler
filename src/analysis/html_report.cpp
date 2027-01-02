@@ -233,10 +233,8 @@ private:
     {
         constexpr double kWorthARow = 0.005;
         std::map<std::pair<std::string, std::string>, NamedCause> byName;
-        int64_t lost = 0;
         for (const SlowFrame& slow : blame.slow)
         {
-            lost += slow.excess;
             const Presenter presenter = presenterOf(trace_, slow);
             for (const FrameCause& cause : slow.causes)
             {
@@ -246,10 +244,11 @@ private:
                 named.title = std::move(title);
                 named.who = std::move(who);
                 named.group = causeGroup(cause.category, cause.what);
-                named.excess += cause.excess;
+                named.excess += lostTo(slow, cause);
                 named.frames.insert(slow.window.frame);
             }
         }
+        const int64_t lost = timeLost(blame);
         std::vector<NamedCause> causes;
         for (auto& [name, cause] : byName)
             if ((double)cause.excess >= kWorthARow * (double)lost) causes.push_back(std::move(cause));
@@ -259,7 +258,7 @@ private:
     // The program or the driver, without naming the thread.
     std::string whoIs(const FrameCause& cause) const
     {
-        if (cause.category != CauseCategory::Interrupt) return cause.process == kNoIndex ? "" : names_.program(cause.process);
+        if (cause.category != CauseCategory::Interrupt) return cause.process == kNoIndex ? "" : names_.label(cause.process);
         const uint32_t module = frameModule(cause.routine);
         if (module >= trace_.modules.size()) return "";
         const std::string name = narrow(fileNameOf(trace_.modules[module].path));
@@ -275,8 +274,7 @@ private:
         page_ += std::format("<p><strong>{}.</strong> {} {}</p>\n", safe(verdict.title), safe(verdict.summary), safe(verdict.confidence));
         for (const std::string& note : verdict.notes) page_ += std::format("<p class=\"muted\">{}</p>\n", safe(note));
 
-        int64_t lost = 0;
-        for (const SlowFrame& slow : blame.slow) lost += slow.excess;
+        const int64_t lost = timeLost(blame);
         if (!blame.causes.empty() && lost > 0)
         {
             openTable({ { "Cause" }, { "Who" }, { "Share" }, { "Time lost", true }, { "Frames", true } });
@@ -284,7 +282,7 @@ private:
             for (size_t i = 0; i < std::min(options_.rows, causes.size()); ++i)
                 row({ causes[i].title, causes[i].who, bar((double)causes[i].excess / (double)lost, causeGroupKey(causes[i].group)), ms(causes[i].excess), std::to_string(causes[i].frames.size()) });
             closeTable();
-            page_ += "<p class=\"muted\">Each cause apart, with all the time that it took. \"What stands out\" puts together those that are the same problem and leaves out what was too little to make a frame late, so its figures are not the same.</p>\n";
+            page_ += "<p class=\"muted\">Each cause apart, with its part of the time lost in all the slow frames. \"What stands out\" puts together those that are the same problem and leaves out what was too little to make a frame late, so its figures are not the same.</p>\n";
         }
 
         const auto worst = worstSlow(options_.rows);
@@ -315,7 +313,7 @@ private:
         std::vector<InterruptCost> costs = interruptCosts(trace_, namer_, stop_);
         if (costs.empty()) return;
         std::map<std::string, int64_t> onFrames;
-        const FrameInterrupts found = study_.hasFrames() ? interruptImpact(trace_, study_.process, trace_.start, trace_.end, namer_, stop_) : FrameInterrupts{};
+        const FrameInterrupts found = study_.hasFrames() ? interruptImpact(trace_, { .process = study_.process, .swapChain = study_.frames().sequence.swapChain }, namer_, stop_) : FrameInterrupts{};
         for (const InterruptImpact& impact : found.routines) onFrames[impact.routine + (impact.isr ? "i" : "d")] = impact.total;
         if (costs.size() > options_.rows) costs.resize(options_.rows);
         section("Drivers that interrupted", "Interrupts (ISR) and the work they leave for later (DPC). What matters to the game is the time taken from its frames.");
@@ -362,7 +360,7 @@ private:
                 others.tcpSent += p.sent();
                 continue;
             }
-            row({ escapeHtml(names_.program(p.process)), sizeText(p.received().bytes), sizeText(p.sent().bytes), rateText(p.fastestReceived), rateText(p.fastestSent), std::format("{:.0f}", (double)p.received().packets / seconds) });
+            row({ escapeHtml(names_.label(p.process)), sizeText(p.received().bytes), sizeText(p.sent().bytes), rateText(p.fastestReceived), rateText(p.fastestSent), std::format("{:.0f}", (double)p.received().packets / seconds) });
             ++shown;
         }
         if (others.bytes()) row({ "All the others", sizeText(others.received().bytes), sizeText(others.sent().bytes), "", "", std::format("{:.0f}", (double)others.received().packets / seconds) });

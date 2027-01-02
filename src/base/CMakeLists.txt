@@ -6,4 +6,6 @@ kprof_module(base
         identity.cpp
         json.cpp
         text.cpp
+        version.cpp
         zip.cpp)
+set_source_files_properties(version.cpp PROPERTIES COMPILE_DEFINITIONS "KPROF_VERSION=\"${PROJECT_VERSION}\"")

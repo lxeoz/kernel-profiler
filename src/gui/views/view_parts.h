@@ -14,6 +14,9 @@ namespace kprof::gui
 bool beginPage(const char* id, float width = 0);
 float rowReach();                   // how far the background of a row goes beyond the text
 
+// Selects a frame and its time. What was selected inside another frame goes, because it may be evidence about that one.
+void selectWholeFrame(const ViewContext& context, const FrameWindow& window);
+
 // A tag such as "Only a hint" beside what is not certain. It is a word in a box, because a color alone would not be clear.
 float doubtTagWidth(std::string_view label);
 void drawDoubtTag(ImDrawList* list, ImVec2 at, std::string_view label);       // for a line of text whose top is at that point

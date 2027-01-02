@@ -34,14 +34,43 @@ template <class Session> void mark(Session& session)
     printf(session.mark() ? "Moment marked.\n" : "The moment could not be marked.\n");
     fflush(stdout);
 }
+
+constexpr int kMostNumbered = 100'000;
+
+// trace-001.etl, trace-002.etl...
+std::filesystem::path numbered(const std::filesystem::path& base, int number)
+{
+    wchar_t suffix[16];
+    swprintf(suffix, std::size(suffix), L"-%03d", number);
+    std::filesystem::path path = base;
+    path.replace_filename(base.stem().wstring() + suffix + base.extension().wstring());
+    return path;
+}
+}
+
+Result<std::filesystem::path> chooseTrace(const Options& options)
+{
+    std::error_code ignored;
+    const auto taken = [&](const std::filesystem::path& path) { return std::filesystem::exists(path, ignored); };
+    const std::string name = narrow(options.trace.wstring());
+    if (!taken(options.trace)) return options.trace;
+    if (options.replace)
+    {
+        printf("Replacing %s\n", name.c_str());
+        return options.trace;
+    }
+    if (options.namesTrace) return fail("There is already a file with that name: " + name + ". Choose another one, or add --replace to replace it.");
+    for (int i = 1; i <= kMostNumbered; ++i)
+        if (std::filesystem::path path = numbered(options.trace, i); !taken(path))
+        {
+            printf("There is already a %s, so this trace will be %s\n", name.c_str(), narrow(path.wstring()).c_str());
+            return path;
+        }
+    return fail("There are too many traces in this folder. Choose a name with -o.");
 }
 
 Result<Recorded> record(const Options& options)
 {
-    std::error_code ignored;
-    if (std::filesystem::exists(options.trace, ignored))
-        printf("Overwriting %s\n", narrow(options.trace.wstring()).c_str());
-
     auto requests = Requests::open(options);
     if (!requests) return std::unexpected(requests.error());
     auto session = CaptureSession::start({ options.trace, options.sampleHz, options.profile, options.duration, options.counters, {}, options.extras });
@@ -81,19 +110,15 @@ Result<Recorded> record(const Options& options)
 
 namespace
 {
-// First free name: trace-001.etl, trace-002.etl... A snapshot never overwrites another.
+// The first free name. A snapshot never overwrites another.
 Result<NewFile> nextSnapshot(const std::filesystem::path& base)
 {
-    constexpr int kMost = 100'000;
     for (int i = 1;; ++i)
     {
-        wchar_t suffix[16];
-        swprintf(suffix, std::size(suffix), L"-%03d", i);
-        std::filesystem::path path = base;
-        path.replace_filename(base.stem().wstring() + suffix + base.extension().wstring());
+        const std::filesystem::path path = numbered(base, i);
         auto file = NewFile::create(path);
         if (file) return std::move(*file);
-        if (file.error() != ERROR_FILE_EXISTS || i == kMost) return fail("Could not create " + narrow(path.wstring()) + ": " + describeWin32(file.error()));
+        if (file.error() != ERROR_FILE_EXISTS || i == kMostNumbered) return fail("Could not create " + narrow(path.wstring()) + ": " + describeWin32(file.error()));
     }
 }
 

@@ -13,6 +13,7 @@ kprof_module(trace
         event_relay.cpp
         file_calls.cpp
         file_names.cpp
+        focus_events.cpp
         gpu_readings.cpp
         graphics_state.cpp
         image_map.cpp
@@ -26,6 +27,7 @@ kprof_module(trace
         piece_event.cpp
         piece_filter.cpp
         pipeline_events.cpp
+        priority_events.cpp
         private_text.cpp
         raw_events.cpp
         schedule_builder.cpp

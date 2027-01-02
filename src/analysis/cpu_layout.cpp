@@ -29,18 +29,7 @@ std::string kindsText(const std::set<uint8_t>& kinds, uint8_t kind)
 }
 
 // "CPUs 0-5, 12-17"
-std::string cpusText(const std::vector<uint32_t>& cpus)
-{
-    std::string text;
-    for (size_t i = 0; i < cpus.size();)
-    {
-        size_t last = i;
-        while (last + 1 < cpus.size() && cpus[last + 1] == cpus[last] + 1) ++last;
-        text += (text.empty() ? "" : ", ") + (last > i ? std::format("{}-{}", cpus[i], cpus[last]) : std::to_string(cpus[i]));
-        i = last + 1;
-    }
-    return (cpus.size() == 1 ? "CPU " : "CPUs ") + text;
-}
+std::string cpusText(const std::vector<uint32_t>& cpus) { return (cpus.size() == 1 ? "CPU " : "CPUs ") + cpuListText(cpus); }
 
 bool sizesDiffer(const Processor& processor)
 {
@@ -63,6 +52,19 @@ bool likeTheFirst(const Trace& trace, uint32_t cpu)
     const auto siblings = coreSiblings(trace);
     return cpu >= siblings.size() || siblings[cpu].empty() == siblings[0].empty();
 }
+}
+
+std::string cpuListText(const std::vector<uint32_t>& cpus)
+{
+    std::string text;
+    for (size_t i = 0; i < cpus.size();)
+    {
+        size_t last = i;
+        while (last + 1 < cpus.size() && cpus[last + 1] == cpus[last] + 1) ++last;
+        text += (text.empty() ? "" : ", ") + (last > i ? std::format("{}-{}", cpus[i], cpus[last]) : std::to_string(cpus[i]));
+        i = last + 1;
+    }
+    return text;
 }
 
 bool severalCoreKinds(const Trace& trace) { return kindsOf(trace).size() > 1; }

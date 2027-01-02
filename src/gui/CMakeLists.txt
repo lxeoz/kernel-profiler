@@ -31,7 +31,7 @@ file(GLOB views CONFIGURE_DEPENDS views/*.cpp)
 enable_language(RC)
 add_executable(kprof-gui WIN32
     icon.rc
-    main.cpp app.cpp app_chrome.cpp arguments.cpp copy_window.cpp developer_window.cpp export_window.cpp file_dialog.cpp file_writing.cpp glossary_window.cpp keyboard.cpp notice_bar.cpp quick_open.cpp report_window.cpp session_chart.cpp session_page.cpp session_tracker.cpp settings_window.cpp share_window.cpp shortcuts_window.cpp start_page.cpp
+    main.cpp app.cpp app_chrome.cpp arguments.cpp copy_window.cpp developer_window.cpp export_window.cpp file_dialog.cpp file_writing.cpp glossary_window.cpp keyboard.cpp notice_bar.cpp quick_open.cpp report_window.cpp session_chart.cpp session_page.cpp session_tracker.cpp settings_window.cpp share_window.cpp shortcuts_window.cpp slow_frame_keys.cpp start_page.cpp
     view.cpp widgets.cpp ${views} kprof-gui.manifest)
 target_include_directories(kprof-gui PRIVATE "$<$<COMPILE_LANGUAGE:RC>:${CMAKE_CURRENT_SOURCE_DIR}>")
 target_link_libraries(kprof-gui PRIVATE kprof_session kprof_gui_core delayimp ole32 shell32)

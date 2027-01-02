@@ -76,7 +76,7 @@ std::vector<StackProfile::Drawing> drawingIn(const Trace& trace)
         int64_t covered = INT64_MIN;
         for (const FrameWindow& window : sequence->frames)
         {
-            if (window.t1 <= window.t0 || isGap(window.verdict) || window.t0 < covered) continue;
+            if (window.t1 <= window.t0 || isLeftOut(window.verdict) || window.t0 < covered) continue;
             drawing.frames.push_back({ window.t0, covered = window.t1 });
             drawing.thread = trace.graphics.frames[window.frame].thread;
         }

@@ -1,5 +1,6 @@
 #include "cli/network_report.h"
 #include "analysis/network_text.h"
+#include "analysis/process_label.h"
 #include "analysis/system_notes.h"
 #include "base/text.h"
 #include "cli/printable.h"
@@ -43,10 +44,10 @@ void printNetwork(const Trace& trace, const NetworkScope& scope, std::span<const
     if (programs.empty()) printf("  No traffic.\n");
     else printf("  %9s %9s %11s %11s %11s | %9s %9s %9s %9s | %9s %9s %9s  %s\n", "received", "sent", "average in", "fastest in", "fastest out", "TCP in", "TCP out", "UDP in", "UDP out", "UDP pk/s", "pk/s out", "resent", "program");
     for (const ProgramTraffic& p : std::span(programs).first(std::min(rows, programs.size())))
-        printf("  %9s %9s %11s %11s %11s | %9s %9s %9s %9s | %9.1f %9.1f %9s  %s (%u)\n", sizeText(p.received().bytes).c_str(), sizeText(p.sent().bytes).c_str(),
+        printf("  %9s %9s %11s %11s %11s | %9s %9s %9s %9s | %9.1f %9.1f %9s  %s\n", sizeText(p.received().bytes).c_str(), sizeText(p.sent().bytes).c_str(),
             rateText(seconds > 0 ? (double)p.received().bytes / seconds : 0).c_str(), rateText(p.fastestReceived).c_str(), rateText(p.fastestSent).c_str(),
             amount(p.tcpReceived).c_str(), amount(p.tcpSent).c_str(), amount(p.udpReceived).c_str(), amount(p.udpSent).c_str(),
-            seconds > 0 ? (double)p.received().packets / seconds : 0, seconds > 0 ? (double)p.sent().packets / seconds : 0, amount(p.resent).c_str(), printable(trace.processes[p.process].name).c_str(), trace.processes[p.process].pid);
+            seconds > 0 ? (double)p.received().packets / seconds : 0, seconds > 0 ? (double)p.sent().packets / seconds : 0, amount(p.resent).c_str(), printable(processLabelWithPid(trace.processes[p.process])).c_str());
     if (programs.size() > rows) printf("  ... and %zu more programs (-n shows more rows)\n", programs.size() - rows);
     if (!scope.local)
         if (const ProgramTraffic local = trafficOf(trace, { .t0 = scope.t0, .t1 = scope.t1, .processes = scope.processes, .local = true }); local.bytes())
@@ -62,7 +63,7 @@ void printNetworkSummary(const Trace& trace, uint32_t game)
     if (programs.empty()) printf("  No program used it.\n");
     const double seconds = std::max(networkSeconds(trace, {}), 0.001);
     auto print = [&](const ProgramTraffic& p) {
-        printf("  %s: received %s and sent %s", printable(trace.processes[p.process].name).c_str(), sizeText(p.received().bytes).c_str(), sizeText(p.sent().bytes).c_str());
+        printf("  %s: received %s and sent %s", printable(processLabel(trace.processes[p.process])).c_str(), sizeText(p.received().bytes).c_str(), sizeText(p.sent().bytes).c_str());
         if (p.received().packets) printf(", with %.0f UDP packets in and %.0f out per second", (double)p.received().packets / seconds, (double)p.sent().packets / seconds);
         printf(".\n");
     };

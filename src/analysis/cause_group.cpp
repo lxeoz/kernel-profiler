@@ -41,7 +41,7 @@ std::string_view causeGroupTitle(CauseGroup group)
     case CauseGroup::Disk:     return "Disk";
     case CauseGroup::Graphics: return "Graphics card";
     case CauseGroup::Pause:    return "Timer or screen";
-    default:                   return "Not explained";
+    default:                   return "No clear cause";     // it may be explained in part
     }
 }
 

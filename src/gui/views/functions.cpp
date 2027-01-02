@@ -224,7 +224,14 @@ private:
         setupColumn("Total", 80, time);
         setupColumn("Self samples", 100, kNumeric | ImGuiTableColumnFlags_DefaultHide);
         setupColumn("Total samples", 100, kNumeric | ImGuiTableColumnFlags_DefaultHide);
-        tableHeaders();
+        tableHeaders({
+            { Module, "The file that the function is in: the program, or a library that it or Windows uses." },
+            { SelfShare, kSelfShareHelp },
+            { Self, kSelfHelp },
+            { TotalShare, kTotalShareHelp },
+            { Total, kTotalHelp },
+            { SelfSamples, kSelfSamplesHelp },
+            { TotalSamples, kTotalSamplesHelp } });
 
         const auto& rows = functions_.order.sort(shown.size(), functions_.version(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const FunctionCost &x = costs.functions[shown[a]], &y = costs.functions[shown[b]];
@@ -319,7 +326,13 @@ private:
         setupColumn("Total", 80, time);
         setupColumn("Self samples", 100, kNumeric | ImGuiTableColumnFlags_DefaultHide);
         setupColumn("Total samples", 100, kNumeric | ImGuiTableColumnFlags_DefaultHide);
-        tableHeaders();
+        tableHeaders({
+            { SelfShare, kSelfShareHelp },
+            { Self, "Time in the code of the module itself, without what it calls in others." },
+            { TotalShare, kTotalShareHelp },
+            { Total, kTotalHelp },
+            { SelfSamples, kSelfSamplesHelp },
+            { TotalSamples, kTotalSamplesHelp } });
 
         const auto& rows = moduleList_.order.sort(shown.size(), moduleList_.version(), [&](int column, uint32_t a, uint32_t b) -> std::partial_ordering {
             const ModuleCost &x = modules.costs[shown[a]], &y = modules.costs[shown[b]];

@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
+# Raise the version in every release: by it, the window knows whether the kprof.exe next to it is its own.
 project(KernelProfiler VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)

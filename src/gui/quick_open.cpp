@@ -1,5 +1,7 @@
 #include "gui/quick_open.h"
+#include "analysis/culprit_names.h"
 #include "analysis/function_costs.h"
+#include "analysis/process_label.h"
 #include "base/text.h"
 #include "gui/view.h"
 #include "gui/views/code_link.h"
@@ -91,12 +93,12 @@ std::vector<QuickItem> buildQuickItems(const AnalysisContext& context, std::stop
     for (const ProcessUsage& usage : context.usage().processes)
     {
         const Process& process = trace.processes[usage.process];
-        const std::string name = process.name + " (" + std::to_string(process.pid) + ")";
+        const std::string name = processLabelWithPid(process);
         items.push_back({ .kind = QuickItem::Kind::Process, .name = name, .label = name, .index = usage.process, .weight = (uint64_t)std::max<int64_t>(usage.running, 0), .share = (double)usage.running / capacity });
         for (uint32_t t : usage.threads)
         {
             const Thread& thread = trace.threads[t];
-            const std::string label = (thread.name.empty() ? "Thread" : thread.name) + " " + std::to_string(thread.tid);
+            const std::string label = thread.name.empty() ? "Thread " + threadLabel(trace, t) : thread.name + " " + std::to_string(thread.tid);
             items.push_back({ .kind = QuickItem::Kind::Thread, .name = label + " " + name, .label = label, .detail = name, .index = t,
                 .weight = (uint64_t)std::max<int64_t>(thread.running, 0), .share = (double)thread.running / capacity });
         }

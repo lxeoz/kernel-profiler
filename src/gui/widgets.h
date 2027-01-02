@@ -107,7 +107,13 @@ constexpr ImGuiTableColumnFlags kNumeric = ImGuiTableColumnFlags_PreferSortDesce
 bool beginTable(const char* id, int columns, float minWidth, ImGuiTableFlags extra = 0, ImVec2 size = {});
 void endTable();
 void setupColumn(const char* title, float width, ImGuiTableColumnFlags flags = 0);  // width in px at 96 DPI; 0 = whatever is left
-void tableHeaders();
+// What a column has in it, for those whose title does not say it all. column: in the order of the setupColumn calls.
+struct ColumnHelp
+{
+    int column = 0;
+    const char* text = "";
+};
+void tableHeaders(const std::vector<ColumnHelp>& help = {});
 bool selectableRow(uint32_t id, bool selected);     // at the start of the row; whether it was clicked
 void cellText(std::string_view value);              // truncates with an ellipsis and a tooltip
 void cellNumber(std::string_view value);            // right-aligned

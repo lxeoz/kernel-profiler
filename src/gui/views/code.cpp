@@ -384,16 +384,11 @@ private:
     // The headers, with tooltips that explain each figure.
     static void drawHeaders(bool instructions)
     {
-        tableHeaders();
-        for (size_t i = 0; i < std::size(kFigures); ++i)
-            if (ImGui::TableGetHoveredColumn() == (int)i && ImGui::GetMousePos().y < ImGui::GetCursorScreenPos().y && ImGui::IsWindowHovered() && ImGui::BeginTooltip())
-            {
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34);
-                text(kFigures[i].help);
-                if (instructions) mutedText(kSkidHelp);
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
-            }
+        std::vector<std::string> texts;
+        for (const Figure& figure : kFigures) texts.push_back(std::string(figure.help) + (instructions ? "\n" + std::string(kSkidHelp) : ""));
+        std::vector<ColumnHelp> help;
+        for (size_t i = 0; i < texts.size(); ++i) help.push_back({ (int)i, texts[i].c_str() });
+        tableHeaders(help);
     }
 
     static void drawFigures(const CodeData& data, const CodeCost* cost)

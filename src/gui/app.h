@@ -13,6 +13,7 @@
 #include "gui/settings_window.h"
 #include "gui/share_window.h"
 #include "gui/shortcuts_window.h"
+#include "gui/slow_frame_keys.h"
 #include "gui/session_page.h"
 #include "gui/start_page.h"
 #include "gui/view.h"
@@ -147,6 +148,7 @@ private:
     std::unique_ptr<CopyWindow> copy_ = std::make_unique<CopyWindow>();
     std::unique_ptr<ShareWindow> share_ = std::make_unique<ShareWindow>();
     std::unique_ptr<DeveloperWindow> developer_ = std::make_unique<DeveloperWindow>();
+    std::unique_ptr<SlowFrameKeys> slowFrames_ = std::make_unique<SlowFrameKeys>();
     const RegisteredView* focus_ = nullptr;     // whose tab to bring forward; nullptr = the first one
     std::string lastProblem_;           // of the current recording
     bool openWhenDone_ = false;         // it was stopped from this window; otherwise the user is still in the game

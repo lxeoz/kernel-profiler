@@ -12,11 +12,13 @@ kprof_module(analysis SOURCES
     culprit_names.cpp
     diagnosis_text.cpp
     event_costs.cpp
+    extra_work.cpp
     file_costs.cpp
     finding_audio.cpp
     finding_causes.cpp
     finding_network.cpp
     finding_notes.cpp
+    finding_stretches.cpp
     findings.cpp
     formatters.cpp
     frame_blame.cpp
@@ -46,8 +48,10 @@ kprof_module(analysis SOURCES
     moment.cpp
     network_text.cpp
     network_use.cpp
+    pace_drops.cpp
     pc_use.cpp
     pipeline_use.cpp
+    process_label.cpp
     profile_diff.cpp
     profile_diff_text.cpp
     program_choice.cpp
@@ -58,10 +62,13 @@ kprof_module(analysis SOURCES
     rhythm.cpp
     screen_motion.cpp
     slow_digest.cpp
+    slow_groups.cpp
     stack_export.cpp
     stack_profile.cpp
     system_notes.cpp
     system_series.cpp
+    thread_use.cpp
     wake_chain.cpp
+    window_focus.cpp
     work_change.cpp
     DEPENDS kprof_base kprof_model)

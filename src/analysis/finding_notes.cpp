@@ -28,6 +28,30 @@ std::string threadTitle(const Trace& trace, uint32_t thread)
 std::string_view screenName(const FrameStats& stats) { return stats.mainScreen ? "The main screen" : "The screen"; }
 Evidence framesView(const FindingInput& in) { return { .place = EvidencePlace::Frames, .process = in.study.process }; }
 
+// What part of the CPU time of the game went to writing down its own events, from 0 to 1. Windows does it inside the thread that causes
+// each event, so it looks like work of the game. 0 if the functions of the kernel have no names.
+double recordingShare(const Trace& trace, uint32_t process, FrameNamer& namer)
+{
+    std::map<Frame, bool> tracing;
+    const auto isTracing = [&](Frame frame) {
+        const auto [it, added] = tracing.try_emplace(frame);
+        if (added) it->second = namer.name(frame).starts_with("ntoskrnl.exe!Etw");
+        return it->second;
+    };
+    std::map<int32_t, bool> stacks;
+    size_t all = 0, recording = 0;
+    for (const Sample& sample : trace.samples)
+    {
+        if (sample.inInterrupt || trace.processOf(sample.thread) != process) continue;
+        ++all;
+        if (sample.kernelStack < 0 || (size_t)sample.kernelStack >= trace.stacks.size()) continue;
+        const auto [it, added] = stacks.try_emplace(sample.kernelStack);
+        if (added) it->second = std::ranges::any_of(trace.stacks[(size_t)sample.kernelStack], isTracing);
+        recording += it->second;
+    }
+    return all ? (double)recording / (double)all : 0;
+}
+
 bool isComposed(PresentMode mode) { return mode == PresentMode::ComposedFlip || mode == PresentMode::ComposedCopyGpu || mode == PresentMode::ComposedCopyCpu; }
 }
 
@@ -51,6 +75,12 @@ void findCaptureLimits(const FindingInput& in, std::vector<Finding>& out)
     if (KernelNamesNote note = kernelNamesNote(study.frames()); note.needed())
         out.push_back({ .kind = note.loading() ? FindingKind::LoadingNames : FindingKind::MissingNames, .tone = FindingTone::Capture, .title = std::move(note.title),
             .cost = "No effect on the game. " + note.effect, .evidence = { std::move(note.reason), std::move(note.remedy) } });
+    constexpr double kWorthTelling = 0.03;
+    if (const double share = recordingShare(trace, study.process, in.namer); share >= kWorthTelling)
+        out.push_back({ .kind = FindingKind::RecordingCost, .tone = FindingTone::Capture, .title = std::format("Recording took {} of the CPU time of the game", shareText(share, 1)),
+            .cost = in.stats().limit.limit == FrameLimit::Cpu ? "The processor sets the pace of this game, so it had fewer FPS than without recording." : "The game may have had fewer FPS than without recording.",
+            .evidence = { in.settingOr("capture_waits") == "on" ? "\"Less detail\" is what takes the least. Turning off \"Where each thread waited\" also helps, but not as much, and the causes are still found."
+                : "\"Less detail\" is what takes the least." } });
     if (study.stats.seconds < kShortSeconds)
         out.push_back({ .kind = FindingKind::ShortCapture, .tone = FindingTone::Capture, .title = std::format("Only {:.1f} seconds of the game were recorded", study.stats.seconds),
             .cost = "No effect on the game, but whatever happens now and then may be missing.", .evidence = { "Half a minute of normal play is a good start." } });

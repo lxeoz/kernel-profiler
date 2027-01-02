@@ -60,7 +60,7 @@ void paintFrames(LanePainter& painter, const Trace& trace, const FrameStrip& str
         }
         else
         {
-            list->AddRectFilled({ bar.x0, top }, { bar.x1, bottom }, slow ? slowColor(causes, window.frame) : window.verdict == FrameVerdict::NotJudged ? doubtful : normal);
+            list->AddRectFilled({ bar.x0, top }, { bar.x1, bottom }, slow ? slowColor(causes, window.frame) : window.verdict == FrameVerdict::NotJudged || window.verdict == FrameVerdict::Away ? doubtful : normal);
             if (window.t1 - window.t0 > strip.ceiling) cut(list, bar.x0, bar.x1, top);
         }
         // The mark shows that a frame is slow without relying on color.

@@ -39,7 +39,9 @@ struct CauseStory
 {
     uint32_t cause = kNoIndex;              // in SlowFrame::causes; kNoIndex = the unexplained part
     std::string title;
+    std::string meaning;                    // what such a cause is, for who has never heard of it
     std::string summary;                    // how much more than in a normal frame
+    std::string split;                      // "By thread: GameThread 62%, RHIThread 25%, others 13%."; empty if one thread stands for all
     std::string recognized;                 // what kind of work it was and how that is known; empty if it is not known
     std::string work;                       // whether it did more work or did it more slowly; empty if not known
     std::vector<StoryStep> steps;           // from the frame to the culprit

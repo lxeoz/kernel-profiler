@@ -1,5 +1,7 @@
 #include "cli/counter_report.h"
+#include "analysis/culprit_names.h"
 #include "analysis/event_costs.h"
+#include "analysis/process_label.h"
 #include "analysis/work_change.h"
 #include "cli/printable.h"
 
@@ -70,7 +72,7 @@ void printCounters(const Trace& trace, const CpuUsage& usage, const CounterUsage
         missing |= totals.ticks > 0 && !figuresOf(trace, totals);
         printf("  %7u", trace.processes[p.process].pid);
         columns.row(totals);
-        printf("  %s\n", printable(trace.processes[p.process].name).c_str());
+        printf("  %s\n", printable(processLabel(trace.processes[p.process])).c_str());
     }
     if (missing) printf("  -: hardly counted. The processor does not count what a virtual machine does.\n");
 
@@ -97,7 +99,8 @@ void printProcessCounters(const Trace& trace, const ProcessUsage& process, const
         if (counted.threads[index].ticks <= 0) break;       // sorted by CPU, highest first
         printf("  %7u", trace.threads[index].tid);
         columns.row(counted.threads[index]);
-        printf("  %s\n", printable(trace.threads[index].name).c_str());
+        const std::string& name = trace.threads[index].name;
+        printf("  %s\n", printable(name.empty() ? threadOrigin(trace, index) : name).c_str());
     }
 
     std::vector<uint32_t> events;

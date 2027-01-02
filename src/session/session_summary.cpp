@@ -196,7 +196,7 @@ std::string_view slowKnownText(SlowKnown known)
     switch (known)
     {
     case SlowKnown::Explained:   return "Explained by a capture";
-    case SlowKnown::Unexplained: return "In a capture that does not say why";
+    case SlowKnown::Unexplained: return "In a capture that shows no clear cause";
     case SlowKnown::Waiting:     return "In a capture that has not been looked at yet";
     case SlowKnown::Lost:        return "In a capture that is gone or could not be read";
     case SlowKnown::NotRecorded: break;

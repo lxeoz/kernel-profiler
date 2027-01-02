@@ -232,7 +232,9 @@ private:
         setupColumn(down ? "Function" : "Function, and who called it", 0, ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoHide);
         // The headers do nothing, so the keyboard skips them and Home goes to the first row.
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        tableHeaders();
+        constexpr const char* kCallerHelp = "In the first rows, time in the function itself. Under them, the part of it that came from each caller.";
+        if (down) tableHeaders({ { 0, kTotalShareHelp }, { 1, kTotalHelp }, { 2, kSelfShareHelp }, { 3, kSelfHelp } });
+        else tableHeaders({ { 0, kCallerHelp }, { 1, kCallerHelp } });
         ImGui::PopItemFlag();
 
         const Trace& trace = context.trace();

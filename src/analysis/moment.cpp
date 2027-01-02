@@ -91,9 +91,9 @@ Explanation explanationOf(const Trace& trace, const GameStudy& study, int64_t pr
     const SlowFrame* slow = findFrame(study, [&](const FrameWindow& w) { return frameOf(trace, w).presentStart == presentStart; }).slow;
     if (!slow) return {};
     Explanation out{ .slow = true, .category = slow->category, .doubts = slow->doubts, .lateMs = trace.ms(slow->excess) };
-    if (slow->causes.empty())
+    if (slow->causes.empty() || slow->category == CauseCategory::Unknown)
     {
-        out.text = "it is not known";
+        out.text = isMostlyUnexplained(*slow) ? "it is not known" : "several causes, and none of them took most of it";
         return out;
     }
     const FrameCause& cause = slow->causes[0];
@@ -102,9 +102,7 @@ Explanation explanationOf(const Trace& trace, const GameStudy& study, int64_t pr
     if (cause.thread < trace.threads.size()) out.tid = trace.threads[cause.thread].tid;
     if (cause.process < trace.processes.size()) out.pid = trace.processes[cause.process].pid;
     const Presenter presenter = presenterOf(trace, *slow);
-    out.text = causeTitle(cause, presenter);
-    if (const std::string who = culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, namer); !who.empty()) out.text += ": " + who;
-    out.text += std::format(", {}", timeText(trace, cause.excess));
+    out.text = std::format("{}, {}", causeLabel(cause.category, causeTitle(cause, presenter), culpritText(trace, cause.process, cause.thread, cause.routine, cause.category, namer)), timeText(trace, cause.excess));
     return out;
 }
 

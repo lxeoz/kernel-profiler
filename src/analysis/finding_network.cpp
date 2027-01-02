@@ -1,6 +1,7 @@
 #include "analysis/finding_rules.h"
 #include "analysis/formatters.h"
 #include "analysis/network_use.h"
+#include "analysis/process_label.h"
 #include "analysis/system_notes.h"
 #include "base/text.h"
 
@@ -92,7 +93,7 @@ void findOtherTraffic(const FindingInput& in, std::vector<Finding>& out)
     {
         const std::string& name = trace.processes[traffic.process].name;
         if (equalsNoCase(name, game)) continue;
-        OtherProgram& program = byName[name];
+        OtherProgram& program = byName[processLabel(trace.processes[traffic.process])];
         program.processes.push_back(traffic.process);
         program.received += traffic.received().bytes;
         program.sent += traffic.sent().bytes;

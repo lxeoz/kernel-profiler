@@ -126,6 +126,11 @@ struct Recovered
 };
 const char* nameOf(Recovered::State value);
 
+// The first message of the recorder. It brings its version because somebody may have updated only one of the two programs, and then
+// each could ignore part of what the other says.
+Message readyMessage();
+bool sameVersion(const Message& ready);         // false too if it does not say which
+
 // Something for the user to read. With `goesOn` the recording continues, but something is missing from it.
 struct Problem
 {

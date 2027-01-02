@@ -1,6 +1,8 @@
 #include "analysis/report_names.h"
 #include "analysis/cpu_usage.h"
+#include "analysis/culprit_names.h"
 #include "analysis/known_software.h"
+#include "analysis/process_label.h"
 #include "base/text.h"
 
 #include <algorithm>
@@ -143,9 +145,24 @@ ReportNames::ReportNames(const Trace& trace, const ReportNamesOptions& options) 
         if (process.pid != kIdlePid && process.pid != kSystemProcess && process.name.size() > 2 && seen.insert(process.name).second && !allowed(process.name)) hidden_.push_back(process.name);
     longestFirst(hidden_);
 
+    for (uint32_t i = 0; i < trace.processes.size(); ++i)
+    {
+        const Process& process = trace.processes[i];
+        if (const std::string label = processLabel(process); label != process.name && !named(i))
+        {
+            services_.emplace_back(processLabelWithPid(process), std::format("{} ({})", process.name, process.pid));
+            services_.emplace_back(label, process.name);
+        }
+    }
+
     std::map<uint32_t, std::vector<std::string>> threads;
-    for (const Thread& thread : trace.threads)
-        if (!thread.name.empty() && thread.process < trace.processes.size() && !named(thread.process)) threads[thread.process].push_back(thread.name);
+    for (uint32_t i = 0; i < trace.threads.size(); ++i)
+    {
+        const Thread& thread = trace.threads[i];
+        if (thread.process >= trace.processes.size() || named(thread.process)) continue;
+        // The number of a thread alone says nothing, but the module that it started in can be as telling as a name.
+        if (!thread.name.empty() || !threadOrigin(trace, i).empty()) threads[thread.process].push_back(threadLabel(trace, i));
+    }
     for (auto& [process, names] : threads)
     {
         longestFirst(names);
@@ -153,30 +170,60 @@ ReportNames::ReportNames(const Trace& trace, const ReportNamesOptions& options) 
     }
 }
 
-// The name of a thread can reveal its program.
+// The name of a thread can reveal its program. It is said before it, "X of other.exe (123)", or after it with its part of a
+// cause: "threads of other.exe (123), mostly X", ", all of them X", "threads of other.exe (123) (X 62%, Y 38%)" or the same
+// with a colon. Without a name of its own it is "thread 456 (module.dll)".
 std::string ReportNames::withoutTheirThreads(std::string_view text) const
 {
     std::string out(text);
     if (!out.contains(" of ")) return out;
+    constexpr std::string_view kThread = "thread ", kThreadFirst = "Thread ", kNobody = "a thread";
+    const auto hideAfter = [&](size_t at, const std::vector<std::string>& names) {
+        constexpr std::string_view kBefore[] = { ", mostly ", ", all of them ", " (", ": " };
+        const auto before = std::ranges::find_if(kBefore, [&](std::string_view b) { return std::string_view(out).substr(at).starts_with(b); });
+        if (before == std::end(kBefore)) return;
+        at += before->size();
+        const bool list = before->size() == 2;
+        while (true)
+        {
+            std::string_view rest = std::string_view(out).substr(at);
+            const size_t prefix = rest.starts_with(kThread) ? kThread.size() : 0;
+            rest.remove_prefix(prefix);
+            const auto name = std::ranges::find_if(names, [&](const std::string& n) { return rest.starts_with(n) && (rest.size() == n.size() || !inWord(n.back()) || !inWord(rest[n.size()])); });
+            if (name != names.end()) { out.replace(at, prefix + name->size(), kNobody); at += kNobody.size(); }
+            constexpr std::string_view kNext = "%, ";
+            const size_t part = list ? out.find('%', at) : std::string::npos;
+            if (part == std::string::npos || !std::string_view(out).substr(part).starts_with(kNext)) return;
+            at = part + kNext.size();
+        }
+    };
     for (const auto& [owner, names] : threads_)
         for (size_t at = 0; (at = out.find(owner, at)) != std::string::npos;)
         {
+            hideAfter(at + owner.size(), names);
             const std::string_view before = std::string_view(out).substr(0, at);
             const auto name = std::ranges::find_if(names, [&](const std::string& n) { return before.ends_with(n); });
             if (name == names.end()) { at += owner.size(); continue; }
-            constexpr std::string_view kThread = "thread ";
             size_t from = at - name->size();
-            if (before.substr(0, from).ends_with(kThread)) from -= kThread.size();
-            const std::string_view nobody = !from || before.substr(0, from).ends_with(". ") ? "A thread" : "a thread";
+            if (const std::string_view rest = before.substr(0, from); rest.ends_with(kThread) || rest.ends_with(kThreadFirst)) from -= kThread.size();
+            const std::string_view nobody = !from || before.substr(0, from).ends_with(". ") ? "A thread" : kNobody;
             out.replace(from, at - from, nobody);
             at = from + nobody.size() + owner.size();
         }
     return out;
 }
 
+std::string ReportNames::withoutTheirServices(std::string_view text) const
+{
+    std::string out(text);
+    for (const auto& [label, name] : services_)
+        for (size_t at = 0; (at = out.find(label, at)) != std::string::npos; at += name.size()) out.replace(at, label.size(), name);
+    return out;
+}
+
 std::string ReportNames::clean(std::string_view text) const
 {
-    std::string out = withoutFolders(withoutTheirThreads(text));
+    std::string out = withoutFolders(withoutTheirThreads(withoutTheirServices(text)));
     for (const std::string& name : hidden_)
     {
         if (findNoCase(out, name, 0) == std::string::npos) continue;
@@ -191,6 +238,11 @@ std::string ReportNames::clean(std::string_view text) const
 bool ReportNames::named(uint32_t process) const
 {
     return process < trace_.processes.size() && !std::ranges::contains(hidden_, trace_.processes[process].name);
+}
+
+std::string ReportNames::label(uint32_t process) const
+{
+    return process < trace_.processes.size() ? clean(processLabel(trace_.processes[process])) : program(process);
 }
 
 std::string ReportNames::program(uint32_t process) const

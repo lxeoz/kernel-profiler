@@ -23,11 +23,11 @@ enum class FindingKind : uint8_t
     OwnWork, OwnThread, OtherProgram, BackgroundCpu, OwnThreadsCpu, SlowWakeup, Driver,
     Disk, PagedMemory, GpuWork, GpuShared, VideoMemoryWait, Sleep, MissedRefresh, Yielding, Unexplained, ManyCauses,
     // The PC
-    Marked, ProgramEvent, LowMemory, VideoMemory, Heat, FirmwareLimit, SlowGpu, SharedCore, CpuMoves, CpuFull, OtherTraffic, IncomingGap, AudioDropouts, GraphicsCard,
+    SlowGroup, Marked, ProgramEvent, NotInFront, LowMemory, VideoMemory, Heat, FirmwareLimit, SlowGpu, SharedCore, CpuMoves, CpuFull, OtherTraffic, IncomingGap, AudioDropouts, GraphicsCard,
     // The pace and the screen
-    GpuLimit, CpuLimit, Limiter, Vsync, NoSingleLimit, FrameGeneration, UnevenMotion, NeverShown, ThroughDesktop, RefreshRate,
+    GpuLimit, CpuLimit, Limiter, Vsync, NoSingleLimit, PaceDrop, FrameGeneration, UnevenMotion, NeverShown, ThroughDesktop, RefreshRate,
     // The capture itself
-    LostEvents, NoThreads, MissingNames, LoadingNames, ShortCapture, Profiler,
+    LostEvents, NoThreads, MissingNames, LoadingNames, ShortCapture, RecordingCost, Profiler,
     Count
 };
 std::string_view findingKey(FindingKind kind);      // stable, for CSV and JSON

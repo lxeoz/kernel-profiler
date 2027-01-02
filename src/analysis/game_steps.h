@@ -2,6 +2,7 @@
 #include "analysis/frame_blame.h"
 
 #include <array>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -33,4 +34,6 @@ private:
 
 // "What the game says of this frame: simulation 31.2 ms (usually 4.9 ms)."; empty if the game does not report it.
 std::string gamePartsText(const Trace& trace, const SlowFrame& slow);
+// The same of several frames together, in Graphics::frames: the median of the parts that clearly took longer. Empty if there are none.
+std::string gamePartsText(const Trace& trace, uint32_t process, std::span<const uint32_t> frames);
 }
